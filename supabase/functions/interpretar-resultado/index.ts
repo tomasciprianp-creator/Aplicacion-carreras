@@ -61,6 +61,11 @@ interface InputGenerar {
   email?: string;                  // opcional: si viene, se envía el correo al terminar
 }
 
+interface InputObtenerResultado {
+  accion: "obtener_resultado";
+  sesion_id: string;
+}
+
 interface InputReenviarEmail {
   accion: "reenviar_email";
   sesion_id: string;
@@ -397,10 +402,37 @@ async function enviarEmailResultado(
 // Orquestación principal: generar resultado
 // ---------------------------------------------------------------------------
 
+async function leerResultadoGuardado(
+  supabase: SupabaseClient,
+  sesionId: string,
+): Promise<ResultadoFinal | null> {
+  const { data, error } = await supabase
+    .from("resultados")
+    .select("fuente_interpretacion, resumen_perfil, explicacion_areas, nota_respuestas_no_conectadas, disclaimer")
+    .eq("sesion_id", sesionId)
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(`Error consultando resultado guardado: ${error.message}`);
+  if (!data) return null;
+  return {
+    fuente: data.fuente_interpretacion,
+    resumen_perfil: data.resumen_perfil,
+    explicacion_areas: data.explicacion_areas,
+    nota_respuestas_no_conectadas: data.nota_respuestas_no_conectadas,
+    disclaimer: data.disclaimer,
+  };
+}
+
 async function generarYGuardarResultado(
   supabase: SupabaseClient,
   input: InputGenerar,
 ): Promise<ResultadoFinal> {
+  // Idempotencia: si el cliente reintenta (p. ej. el celular cortó la conexión
+  // a mitad de la espera), devolvemos el resultado ya guardado en vez de volver
+  // a llamar a la IA e insertar un duplicado.
+  const existente = await leerResultadoGuardado(supabase, input.sesion_id);
+  if (existente) return existente;
+
   const [universidades, respuestasAbiertas, catalogos] = await Promise.all([
     obtenerUniversidadesPorIds(supabase, input.universidad_ids),
     obtenerRespuestasAbiertas(supabase, input.sesion_id),
@@ -538,7 +570,7 @@ Deno.serve(async (req: Request) => {
     return responder({ error: "Método no permitido" }, 405);
   }
 
-  let body: InputGenerar | InputReenviarEmail;
+  let body: InputGenerar | InputReenviarEmail | InputObtenerResultado;
   try {
     body = await req.json();
   } catch {
@@ -559,6 +591,15 @@ Deno.serve(async (req: Request) => {
       }
       const resultado = await generarYGuardarResultado(supabase, body);
       return responder(resultado, 200);
+    }
+
+    // Recuperación: el cliente la usa si perdió la conexión mientras esperaba
+    // `generar_resultado` (pasa en iPhone/iPad al cambiar de app). No llama a la IA.
+    if (body.accion === "obtener_resultado") {
+      if (!body.sesion_id) return responder({ error: "Falta sesion_id" }, 400);
+      const guardado = await leerResultadoGuardado(supabase, body.sesion_id);
+      if (!guardado) return responder({ pendiente: true }, 404);
+      return responder(guardado, 200);
     }
 
     if (body.accion === "reenviar_email") {

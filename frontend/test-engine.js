@@ -290,8 +290,8 @@ export async function guardarRespuestasAbiertas(sesionId, respuestas) {
 // Cierre del flujo: llama a la Edge Function (única parte con IA).
 // ---------------------------------------------------------------------------
 
-export async function generarResultado({ sesionId, universidadIds, perfilDimensiones, esPerfilDisperso, areasCandidatas, email }) {
-  const response = await fetch(EDGE_FUNCTION_URL, {
+async function llamarEdgeFunction(cuerpo) {
+  return fetch(EDGE_FUNCTION_URL, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -299,7 +299,33 @@ export async function generarResultado({ sesionId, universidadIds, perfilDimensi
       // HTTP en sí sigue necesitando la anon key para pasar el gateway de Supabase.
       authorization: `Bearer ${SUPABASE_ANON_KEY}`,
     },
-    body: JSON.stringify({
+    body: JSON.stringify(cuerpo),
+  });
+}
+
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Si la conexión se cae mientras la IA trabaja (en iPhone/iPad basta con
+// cambiar de app o bloquear la pantalla), el servidor igual termina y guarda
+// el resultado. Aquí lo vamos a buscar por sesion_id en vez de mostrar error.
+async function recuperarResultado(sesionId, { intentos = 15, cadaMs = 4000 } = {}) {
+  for (let i = 0; i < intentos; i++) {
+    try {
+      const response = await llamarEdgeFunction({ accion: "obtener_resultado", sesion_id: sesionId });
+      if (response.ok) return response.json();
+      if (response.status !== 404) console.warn("obtener_resultado respondió", response.status);
+    } catch (err) {
+      console.warn("Reintento de recuperación falló:", err);
+    }
+    await esperar(cadaMs);
+  }
+  throw new Error("No pudimos traer tu resultado. Revisa tu conexión a internet e inténtalo de nuevo.");
+}
+
+export async function generarResultado({ sesionId, universidadIds, perfilDimensiones, esPerfilDisperso, areasCandidatas, email }) {
+  let response;
+  try {
+    response = await llamarEdgeFunction({
       accion: "generar_resultado",
       sesion_id: sesionId,
       universidad_ids: universidadIds,
@@ -307,9 +333,15 @@ export async function generarResultado({ sesionId, universidadIds, perfilDimensi
       es_perfil_disperso: esPerfilDisperso,
       areas_candidatas: areasCandidatas,
       email: email || undefined,
-    }),
-  });
+    });
+  } catch (err) {
+    // Error de red ("Load failed" en Safari, "Failed to fetch" en Chrome).
+    console.warn("Se perdió la conexión esperando el resultado; recuperando…", err);
+    return recuperarResultado(sesionId);
+  }
 
+  // 5xx/504: puede que el servidor sí haya guardado el resultado antes de fallar.
+  if (response.status >= 500) return recuperarResultado(sesionId);
   if (!response.ok) throw new Error(`Error generando resultado: ${response.status}`);
   return response.json();
 }
