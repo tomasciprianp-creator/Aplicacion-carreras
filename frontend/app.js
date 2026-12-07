@@ -10,6 +10,7 @@ import {
   cargarPreguntasAbiertas,
   completarTest,
 } from "./test-engine.js";
+import { renderResultado } from "./resultado.js";
 
 // ---------------------------------------------------------------------
 // Estado del flujo
@@ -41,6 +42,8 @@ function mostrarPantalla(nombre) {
   document.querySelectorAll(".screen").forEach((el) => {
     el.hidden = el.dataset.screen !== nombre;
   });
+  if (nombre === "abiertas") actualizarProgreso(estado.capitulos.length + 1);
+  else if (nombre !== "likert") ocultarProgreso();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -52,28 +55,21 @@ function mostrarError(error) {
 }
 
 // ---------------------------------------------------------------------
-// Rastreador de capítulos (header)
+// Barra de progreso (header): una parte por capítulo + la de abiertas
 // ---------------------------------------------------------------------
 
-function inicializarRastreador(totalCapitulos) {
-  const tracker = document.getElementById("chapter-tracker");
-  tracker.innerHTML = "";
-  for (let i = 0; i < totalCapitulos; i++) {
-    const tick = document.createElement("div");
-    tick.className = "chapter-tracker__tick";
-    tick.dataset.index = String(i);
-    tracker.appendChild(tick);
-  }
-  tracker.hidden = false;
+function actualizarProgreso(parte) {
+  const total = estado.capitulos.length + 1;
+  document.getElementById("progress").hidden = false;
+  document.getElementById("progress-fill").style.width = `${Math.round(((parte - 1) / total) * 100)}%`;
+  const paso = document.getElementById("header-step");
+  paso.hidden = false;
+  paso.textContent = `Parte ${parte} de ${total}`;
 }
 
-function actualizarRastreador(indiceActual) {
-  document.querySelectorAll(".chapter-tracker__tick").forEach((tick) => {
-    const i = Number(tick.dataset.index);
-    if (i < indiceActual) tick.dataset.state = "done";
-    else if (i === indiceActual) tick.dataset.state = "current";
-    else tick.dataset.state = "";
-  });
+function ocultarProgreso() {
+  document.getElementById("progress").hidden = true;
+  document.getElementById("header-step").hidden = true;
 }
 
 // ---------------------------------------------------------------------
@@ -107,7 +103,6 @@ document.getElementById("form-presupuesto").addEventListener("submit", async (ev
     estado.capitulos = agruparPorDimension(preguntasLikert);
     estado.capituloActual = 0;
 
-    inicializarRastreador(estado.capitulos.length);
     renderCapituloLikert();
     mostrarPantalla("likert");
   } catch (error) {
@@ -140,7 +135,8 @@ function agruparPorDimension(preguntas) {
 
 function renderCapituloLikert() {
   const capitulo = estado.capitulos[estado.capituloActual];
-  actualizarRastreador(estado.capituloActual);
+  actualizarProgreso(estado.capituloActual + 1);
+  document.getElementById("likert-aviso").hidden = true;
 
   document.getElementById("likert-chapter-label").textContent =
     `Capítulo ${estado.capituloActual + 1} de ${estado.capitulos.length}`;
@@ -160,6 +156,7 @@ function renderCapituloLikert() {
 function renderPreguntaLikert(pregunta) {
   const wrapper = document.createElement("div");
   wrapper.className = "likert-item";
+  wrapper.dataset.preguntaId = String(pregunta.id);
 
   const prompt = document.createElement("p");
   prompt.className = "likert-item__prompt";
@@ -182,6 +179,8 @@ function renderPreguntaLikert(pregunta) {
     if (valorGuardado === valor) input.checked = true;
     input.addEventListener("change", () => {
       estado.respuestasLikert.set(pregunta.id, valor);
+      wrapper.dataset.falta = "false";
+      if (capituloEstaCompleto()) document.getElementById("likert-aviso").hidden = true;
       actualizarTextoBotonSiguiente();
     });
 
@@ -222,7 +221,15 @@ document.getElementById("btn-likert-back").addEventListener("click", () => {
 
 document.getElementById("btn-likert-next").addEventListener("click", () => {
   if (!capituloEstaCompleto()) {
-    alert("Responde todas las preguntas de este capítulo antes de continuar.");
+    let primera = null;
+    document.querySelectorAll("#likert-questions .likert-item").forEach((item) => {
+      const falta = !estado.respuestasLikert.has(Number(item.dataset.preguntaId)) &&
+        !estado.respuestasLikert.has(item.dataset.preguntaId);
+      item.dataset.falta = String(falta);
+      if (falta && !primera) primera = item;
+    });
+    document.getElementById("likert-aviso").hidden = false;
+    primera?.scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
 
@@ -243,6 +250,7 @@ document.getElementById("btn-likert-next").addEventListener("click", () => {
 function renderPreguntasAbiertas() {
   const contenedor = document.getElementById("abiertas-questions");
   contenedor.innerHTML = "";
+  document.getElementById("abiertas-aviso").hidden = true;
 
   for (const pregunta of estado.preguntasAbiertas) {
     const wrapper = document.createElement("div");
@@ -278,9 +286,10 @@ document.getElementById("btn-abiertas-submit").addEventListener("click", async (
   });
 
   if (!todasRespondidas) {
-    alert("Responde las tres preguntas antes de continuar.");
+    document.getElementById("abiertas-aviso").hidden = false;
     return;
   }
+  document.getElementById("abiertas-aviso").hidden = true;
 
   mostrarPantalla("cargando");
 
@@ -305,7 +314,7 @@ document.getElementById("btn-abiertas-submit").addEventListener("click", async (
       email: estado.presupuesto.email,
     });
 
-    renderResultado(datos);
+    renderResultado(document.getElementById("resultado-contenido"), datos);
     mostrarPantalla("resultado");
   } catch (error) {
     mostrarError(error);
@@ -313,125 +322,23 @@ document.getElementById("btn-abiertas-submit").addEventListener("click", async (
 });
 
 // ---------------------------------------------------------------------
-// Pantalla 5 — Resultado
-//
-// `datos` viene de completarTest (test-engine.js):
-//   resultado        → lo que devuelve la Edge Function: resumen_perfil,
-//                      explicacion_areas, nota_respuestas_no_conectadas,
-//                      disclaimer y fuente ("ia" o "fallback").
-//   carrerasPorArea  → [{ area, carreras: [nombres] }]
-//   universidades    → { dentro, encima, publicas }
+// Pantalla 5 — Resultado (el dibujo está en resultado.js)
 // ---------------------------------------------------------------------
 
-const formatoPesos = (valor) => "$" + Number(valor).toLocaleString("es-CO");
+document.getElementById("btn-imprimir").addEventListener("click", () => window.print());
 
-function renderResultado({ resultado, carrerasPorArea, universidades }) {
-  const contenedor = document.getElementById("resultado-contenido");
-  contenedor.innerHTML = "";
+document.getElementById("btn-reiniciar").addEventListener("click", reiniciar);
 
-  // 1. Lo que muestra el perfil.
-  if (resultado.resumen_perfil) {
-    contenedor.appendChild(bloqueResultado("Tu perfil", `<p>${escapeHtml(resultado.resumen_perfil)}</p>`));
-  }
-
-  // 2. Áreas, con sus carreras debajo, y la explicación.
-  if (carrerasPorArea.length) {
-    const areasHtml = carrerasPorArea
-      .map(({ area, carreras }) => `
-        <div class="area-carreras">
-          <span class="chip">${escapeHtml(area)}</span>
-          ${carreras.length ? `<p class="area-carreras__lista">${carreras.map(escapeHtml).join(" · ")}</p>` : ""}
-        </div>`)
-      .join("");
-    const explicacion = resultado.explicacion_areas ? `<p>${escapeHtml(resultado.explicacion_areas)}</p>` : "";
-    const nota = resultado.nota_respuestas_no_conectadas
-      ? `<p class="nota">${escapeHtml(resultado.nota_respuestas_no_conectadas)}</p>`
-      : "";
-    contenedor.appendChild(bloqueResultado("Áreas y carreras afines a tu perfil", areasHtml + explicacion + nota));
-  }
-
-  // 3. Universidades en tres grupos.
-  const { dentro, encima, publicas } = universidades;
-
-  if (!dentro.length && !encima.length && !publicas.length) {
-    contenedor.appendChild(
-      bloqueResultado(
-        "Universidades",
-        "<p>Por ahora la plataforma solo tiene universidades de Bogotá. Si escribiste otra ciudad, vuelve a empezar con Bogotá.</p>",
-      ),
-    );
-  } else {
-    contenedor.appendChild(
-      bloqueResultado(
-        `Dentro de tu presupuesto (${dentro.length})`,
-        dentro.length
-          ? dentro.map((u) => tarjetaUniversidad(u, `${formatoPesos(u.costo)} por semestre`)).join("")
-          : "<p>Ninguna universidad privada de la lista cabe en tu presupuesto. Revisa los grupos de abajo.</p>",
-      ),
-    );
-  }
-
-  if (encima.length) {
-    contenedor.appendChild(
-      bloqueResultado(
-        `Un poco por encima de tu presupuesto (${encima.length})`,
-        encima
-          .map((u) => tarjetaUniversidad(u, `${formatoPesos(u.costo)} por semestre · ${u.porcentajeEncima}% más de lo que pusiste`))
-          .join("") +
-          `<p class="nota">Pueden ser alcanzables con un crédito educativo (por ejemplo, ICETEX) o con la financiación directa de cada universidad. Pregunta en cada una antes de descartarla.</p>`,
-      ),
-    );
-  }
-
-  if (publicas.length) {
-    const califica = publicas.some((u) => u.califica);
-    const detalle = califica ? "Gratuita para ti con Matrícula Cero" : "Matrícula según los ingresos de tu familia";
-    const notaPublicas = califica
-      ? `<p class="nota">Con tu estrato o grupo de Sisbén entras a Matrícula Cero: no pagas matrícula. Lo difícil es el cupo, porque el examen de admisión es exigente.</p>`
-      : `<p class="nota">La Matrícula Cero cubre estratos 1 a 3 y Sisbén A a C. Con los datos que diste no aplica, pero la matrícula en una pública suele ser mucho más baja que en una privada. Consulta el valor en cada universidad.</p>`;
-    contenedor.appendChild(
-      bloqueResultado(
-        `Universidades públicas (${publicas.length})`,
-        publicas.map((u) => tarjetaUniversidad(u, detalle)).join("") + notaPublicas,
-      ),
-    );
-  }
-
-  // 4. Aviso final.
-  if (resultado.disclaimer) {
-    const aviso = document.createElement("p");
-    aviso.className = "disclaimer";
-    aviso.textContent = resultado.disclaimer;
-    contenedor.appendChild(aviso);
-  }
-}
-
-function tarjetaUniversidad(u, detalle) {
-  const porConfirmar = u.verificada ? "" : " · cifra por confirmar en la página de la universidad";
-  return `
-    <div class="universidad-card">
-      <p class="universidad-card__nombre">${escapeHtml(u.nombre)}</p>
-      <p class="universidad-card__meta">${escapeHtml(u.ciudad || "")} · ${escapeHtml(detalle)}${porConfirmar}</p>
-    </div>`;
-}
-
-function bloqueResultado(titulo, htmlInterno) {
-  const bloque = document.createElement("div");
-  bloque.className = "resultado-bloque";
-  bloque.innerHTML = `<h3>${escapeHtml(titulo)}</h3>${htmlInterno}`;
-  return bloque;
-}
-
-function escapeHtml(texto) {
-  const div = document.createElement("div");
-  div.textContent = texto;
-  return div.innerHTML;
+function reiniciar() {
+  estado.capituloActual = 0;
+  estado.respuestasLikert.clear();
+  estado.respuestasAbiertas.clear();
+  document.getElementById("resultado-contenido").innerHTML = "";
+  mostrarPantalla("intro");
 }
 
 // ---------------------------------------------------------------------
 // Pantalla de error — volver al inicio
 // ---------------------------------------------------------------------
 
-document.getElementById("btn-error-reintentar").addEventListener("click", () => {
-  mostrarPantalla("intro");
-});
+document.getElementById("btn-error-reintentar").addEventListener("click", reiniciar);

@@ -253,6 +253,57 @@ export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenG
 }
 
 // ---------------------------------------------------------------------------
+// Becas y créditos (tabla `becas`, migración 0005). Sin IA: los textos salen
+// tal cual de la tabla.
+//
+//   generales:      programas que sirven en varias universidades.
+//   porUniversidad: becas de universidades de la ciudad que NO caben ya en
+//                   el presupuesto (para las de "dentro" no hacen falta).
+//
+// Si la tabla no existe o falla, el resultado se muestra sin becas en vez de
+// romper el test.
+// ---------------------------------------------------------------------------
+
+export async function obtenerBecas({ ciudadPreferida, idsDentro = [] }) {
+  const { data, error } = await supabase
+    .from("becas")
+    .select("nombre, tipo, cobertura, para_quien, como_acceder, cuando, fuente, fuente_confiable, orden, universidades(id, nombre, ciudad)")
+    .order("orden");
+
+  if (error) {
+    console.warn(`Becas no disponibles: ${error.message}`);
+    return { generales: [], porUniversidad: [] };
+  }
+
+  const dentro = new Set(idsDentro);
+  const generales = [];
+  const porUniversidad = [];
+
+  for (const b of data ?? []) {
+    const beca = {
+      nombre: b.nombre,
+      tipo: b.tipo,
+      cobertura: b.cobertura,
+      paraQuien: b.para_quien,
+      comoAcceder: b.como_acceder,
+      cuando: b.cuando,
+      fuente: b.fuente,
+      verificada: b.fuente_confiable !== false,
+    };
+    if (!b.universidades) {
+      generales.push(beca);
+      continue;
+    }
+    const u = b.universidades;
+    if (dentro.has(u.id)) continue;
+    if (ciudadPreferida && normalizarTexto(u.ciudad) !== normalizarTexto(ciudadPreferida)) continue;
+    porUniversidad.push({ ...beca, universidad: u.nombre });
+  }
+
+  return { generales, porUniversidad };
+}
+
+// ---------------------------------------------------------------------------
 // Persistencia de la sesión y las respuestas del estudiante
 // ---------------------------------------------------------------------------
 
@@ -364,12 +415,14 @@ export async function completarTest({
     guardarRespuestasAbiertas(sesionId, respuestasAbiertas),
   ]);
 
-  const { perfil_dimensiones, es_perfil_disperso } = calcularPerfilDimensiones(respuestasLikert, preguntasLikert);
+  const { perfil_dimensiones, es_perfil_disperso, puntajes } = calcularPerfilDimensiones(respuestasLikert, preguntasLikert);
   const areasCandidatas = await obtenerAreasCandidatas(perfil_dimensiones);
   const [carrerasPorArea, universidades] = await Promise.all([
     obtenerCarrerasPorArea(areasCandidatas),
     clasificarUniversidades({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida }),
   ]);
+
+  const becas = await obtenerBecas({ ciudadPreferida, idsDentro: universidades.dentro.map((u) => u.id) });
 
   const resultado = await generarResultado({
     sesionId,
@@ -381,7 +434,8 @@ export async function completarTest({
   });
 
   // `resultado` es lo que devuelve la Edge Function (texto de la IA o el
-  // resumen por defecto). Lo demás sale del motor determinístico y es lo que
-  // la pantalla usa para las áreas, las carreras y los tres grupos.
-  return { sesionId, resultado, areasCandidatas, carrerasPorArea, universidades };
+  // resumen por defecto). Lo demás sale del motor determinístico: el perfil
+  // con sus puntajes, las áreas, las carreras, los tres grupos y las becas.
+  const perfil = { puntajes, destacadas: perfil_dimensiones, esDisperso: es_perfil_disperso };
+  return { sesionId, perfil, resultado, areasCandidatas, carrerasPorArea, universidades, becas };
 }
