@@ -41,6 +41,17 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
     <div class="resultado-hero__chips">${destacadas.map((d) => `<span>${escapeHtml(d)}</span>`).join("")}</div>`;
   contenedor.appendChild(hero);
 
+  // 0b. Aviso si respondió casi igual en todo el test: el perfil no es
+  // confiable y conviene repetirlo antes de tomar en serio las áreas.
+  if (perfil?.esRespuestaPlana) {
+    const aviso = document.createElement("p");
+    aviso.className = "nota nota--clave";
+    aviso.innerHTML =
+      "<strong>Tus respuestas fueron muy parecidas entre sí</strong>, así que el test no logra ver qué te atrae más. " +
+      "Te recomendamos repetirlo respondiendo con más contraste: usa el 1 y el 2 para lo que no te gusta y el 5 solo para lo que de verdad te encanta.";
+    contenedor.appendChild(aviso);
+  }
+
   // 1. Perfil calculado con las respuestas (sin IA).
   if (perfil?.puntajes?.length) {
     const barras = perfil.puntajes

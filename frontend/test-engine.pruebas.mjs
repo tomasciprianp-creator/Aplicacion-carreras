@@ -57,12 +57,39 @@ function construirCaso(valoresPorDimension) {
   return { preguntas, respuestas };
 }
 
-test("perfil claro (top-2) cuando la diferencia 2da vs 3ra suma > 2", () => {
+// Valores de 7 respuestas con una suma dada (entre 7 y 35), variados para
+// que no cuenten como respuestas planas por repetir el mismo número.
+function sumaVariada(suma) {
+  const base = Math.floor(suma / 7);
+  const resto = suma - base * 7;
+  return Array.from({ length: 7 }, (_, i) => base + (i < resto ? 1 : 0));
+}
+
+test("perfil claro (top-2) cuando una dimensión se separa de la 4ª por más de 3 pasos", () => {
   const { preguntas, respuestas } = construirCaso({
-    Analitico: Array(7).fill(5),      // suma 35
-    Social: Array(7).fill(4),         // suma 28
-    Creativo: Array(7).fill(2),       // suma 14 -> diferencia 28-14=14, > 2
-    Tecnico: Array(7).fill(1),        // suma 7
+    Analitico: sumaVariada(33),
+    Social: sumaVariada(28),
+    Creativo: sumaVariada(25),
+    Tecnico: sumaVariada(20),   // 33 - 20 = 13 > 3
+    Organizacional: sumaVariada(15),
+    Investigativo: sumaVariada(10),
+  });
+
+  const resultado = calcularPerfilDimensiones(respuestas, preguntas);
+
+  assert.equal(resultado.es_perfil_disperso, false);
+  assert.equal(resultado.es_respuesta_plana, false);
+  assert.deepEqual(resultado.perfil_dimensiones, ["Analitico", "Social"]);
+});
+
+test("casi empate entre 2ª y 3ª ya NO vuelve disperso el perfil (regla anterior)", () => {
+  const { preguntas, respuestas } = construirCaso({
+    Analitico: sumaVariada(31),
+    Social: sumaVariada(29),
+    Creativo: sumaVariada(28),  // 29 - 28 = 1: antes era disperso
+    Tecnico: sumaVariada(21),   // 31 - 21 = 10 > 3
+    Organizacional: sumaVariada(18),
+    Investigativo: sumaVariada(14),
   });
 
   const resultado = calcularPerfilDimensiones(respuestas, preguntas);
@@ -71,59 +98,71 @@ test("perfil claro (top-2) cuando la diferencia 2da vs 3ra suma > 2", () => {
   assert.deepEqual(resultado.perfil_dimensiones, ["Analitico", "Social"]);
 });
 
-test("perfil disperso (top-3) cuando la diferencia 2da vs 3ra suma es <= 2", () => {
+test("perfil disperso (top-3) cuando 1ª y 4ª quedan a 3 pasos o menos (límite inclusivo)", () => {
   const { preguntas, respuestas } = construirCaso({
-    Analitico: Array(7).fill(5),      // suma 35
-    Social: Array(7).fill(4),         // suma 28
-    Creativo: [4, 4, 4, 4, 4, 4, 3],  // suma 27 -> diferencia 28-27=1, <= 2
-    Tecnico: Array(7).fill(1),        // suma 7
+    Analitico: sumaVariada(30),
+    Social: sumaVariada(29),
+    Creativo: sumaVariada(28),
+    Tecnico: sumaVariada(27),   // 30 - 27 = 3
+    Organizacional: sumaVariada(18),
+    Investigativo: sumaVariada(12),
   });
 
   const resultado = calcularPerfilDimensiones(respuestas, preguntas);
 
   assert.equal(resultado.es_perfil_disperso, true);
+  assert.equal(resultado.es_respuesta_plana, false);
   assert.deepEqual(resultado.perfil_dimensiones, ["Analitico", "Social", "Creativo"]);
 });
 
-test("empate exacto entre 2da y 3ra cuenta como perfil disperso (diferencia = 0)", () => {
+test("empate exacto entre 2ª y 3ª incluye la 3ª sin marcar disperso", () => {
   const { preguntas, respuestas } = construirCaso({
-    Analitico: Array(7).fill(5),  // 35
-    Social: Array(7).fill(3),     // 21
-    Creativo: Array(7).fill(3),   // 21 -> empate exacto con Social
-  });
-
-  const resultado = calcularPerfilDimensiones(respuestas, preguntas);
-
-  assert.equal(resultado.es_perfil_disperso, true);
-  assert.equal(resultado.perfil_dimensiones.length, 3);
-});
-
-test("diferencia de exactamente 2 pasos todavía cuenta como casi empate (límite inclusivo)", () => {
-  const { preguntas, respuestas } = construirCaso({
-    Analitico: Array(7).fill(5),           // 35
-    Social: [4, 4, 4, 4, 4, 4, 4],          // 28
-    Creativo: [4, 4, 4, 4, 4, 4, 2],        // 26 -> diferencia 28-26=2, límite exacto
-  });
-
-  const resultado = calcularPerfilDimensiones(respuestas, preguntas);
-
-  assert.equal(resultado.es_perfil_disperso, true);
-});
-
-test("diferencia de 3 pasos ya NO cuenta como casi empate", () => {
-  const { preguntas, respuestas } = construirCaso({
-    Analitico: Array(7).fill(5),           // 35
-    Social: [4, 4, 4, 4, 4, 4, 4],          // 28
-    Creativo: [4, 4, 4, 4, 4, 4, 1],        // 25 -> diferencia 28-25=3
+    Analitico: sumaVariada(33),
+    Social: sumaVariada(28),
+    Creativo: sumaVariada(28),
+    Tecnico: sumaVariada(22),
+    Organizacional: sumaVariada(15),
+    Investigativo: sumaVariada(10),
   });
 
   const resultado = calcularPerfilDimensiones(respuestas, preguntas);
 
   assert.equal(resultado.es_perfil_disperso, false);
-  assert.deepEqual(resultado.perfil_dimensiones, ["Analitico", "Social"]);
+  assert.equal(resultado.perfil_dimensiones.length, 3);
 });
 
-test("con menos de 3 dimensiones respondidas, nunca es perfil disperso", () => {
+test("respuestas planas: todas las dimensiones a 3 pasos o menos", () => {
+  const { preguntas, respuestas } = construirCaso({
+    Analitico: [5, 4, 3, 2, 1, 5, 5],   // 25
+    Social: [1, 2, 3, 4, 5, 5, 5],      // 25
+    Creativo: [3, 3, 4, 4, 4, 3, 3],    // 24
+    Tecnico: [2, 4, 4, 4, 4, 2, 4],     // 24
+    Organizacional: [5, 1, 5, 1, 5, 1, 5], // 23
+    Investigativo: [4, 4, 4, 2, 4, 2, 2],  // 22
+  });
+
+  const resultado = calcularPerfilDimensiones(respuestas, preguntas);
+
+  assert.equal(resultado.es_respuesta_plana, true);
+  assert.equal(resultado.es_perfil_disperso, true);
+});
+
+test("respuestas planas: 85% o más de las respuestas con el mismo valor", () => {
+  const { preguntas, respuestas } = construirCaso({
+    Analitico: [5, 5, 5, 5, 5, 5, 5],
+    Social: [5, 5, 5, 5, 5, 5, 5],
+    Creativo: [5, 5, 5, 5, 5, 5, 5],
+    Tecnico: [5, 5, 5, 5, 5, 5, 5],
+    Organizacional: [5, 5, 5, 5, 5, 5, 5],
+    Investigativo: [1, 1, 2, 3, 3, 5, 5], // rango 35-20 = 15, pero 37 de 42 son 5
+  });
+
+  const resultado = calcularPerfilDimensiones(respuestas, preguntas);
+
+  assert.equal(resultado.es_respuesta_plana, true);
+});
+
+test("con menos de 4 dimensiones respondidas, nunca es perfil disperso", () => {
   const { preguntas, respuestas } = construirCaso({
     Analitico: Array(7).fill(5),
     Social: Array(7).fill(5),

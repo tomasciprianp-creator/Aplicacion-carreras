@@ -59,7 +59,20 @@ export async function cargarPreguntasAbiertas() {
 const PREGUNTAS_POR_DIMENSION = 7;
 const MIN_SUMA = PREGUNTAS_POR_DIMENSION;      // 7
 const MAX_SUMA = PREGUNTAS_POR_DIMENSION * 5;  // 35
-const PASOS_CASI_EMPATE = 2; // "hasta 2 pasos de diferencia cuentan como casi empate"
+// Perfil disperso: las 4 dimensiones más altas quedan a lo sumo a 3 pasos de
+// suma entre la 1ª y la 4ª, o sea, ninguna se separa del grupo. La regla
+// anterior (2ª vs 3ª a 2 pasos o menos) marcaba disperso a 14 de 17 tests
+// reales: 1 o 2 pasos son una sola respuesta cambiada, no una señal.
+const PASOS_DISPERSO_1_VS_4 = 3;
+
+// Respuestas planas: el estudiante respondió casi igual en todo el test.
+// O la dimensión más alta y la más baja quedan a 3 pasos o menos, o el 85%
+// o más de las respuestas tienen el mismo valor (36 de 42).
+const PASOS_RANGO_PLANO = 3;
+const PROPORCION_MISMO_VALOR_PLANO = 0.85;
+
+// Máximo de áreas candidatas que se le muestran al estudiante.
+export const MAX_AREAS_CANDIDATAS = 4;
 
 export function calcularPerfilDimensiones(respuestasLikert, preguntas) {
   // Agrupar valores por dimensión.
@@ -85,18 +98,33 @@ export function calcularPerfilDimensiones(respuestasLikert, preguntas) {
 
   puntajes.sort((a, b) => b.suma - a.suma);
 
-  // "Casi empate" = la diferencia de SUMA ENTERA entre la 2ª y 3ª dimensión
-  // es de a lo sumo PASOS_CASI_EMPATE (2) preguntas de diferencia.
-  const diferenciaSumas2vs3 = puntajes.length >= 3 ? puntajes[1].suma - puntajes[2].suma : Infinity;
-  const esPerfilDisperso = diferenciaSumas2vs3 <= PASOS_CASI_EMPATE;
+  // Respuestas planas (se evalúa sobre todas las respuestas válidas).
+  const todosLosValores = [...valoresPorDimension.values()].flat();
+  const conteoPorValor = new Map();
+  for (const v of todosLosValores) conteoPorValor.set(v, (conteoPorValor.get(v) ?? 0) + 1);
+  const maxMismoValor = Math.max(0, ...conteoPorValor.values());
+  const rangoSumas = puntajes.length >= 2 ? puntajes[0].suma - puntajes[puntajes.length - 1].suma : Infinity;
+  const esRespuestaPlana =
+    puntajes.length >= 4 &&
+    (rangoSumas <= PASOS_RANGO_PLANO ||
+      maxMismoValor >= todosLosValores.length * PROPORCION_MISMO_VALOR_PLANO);
 
-  const dimensionesElegidas = esPerfilDisperso
-    ? puntajes.slice(0, 3).map((p) => p.dimension)
-    : puntajes.slice(0, 2).map((p) => p.dimension);
+  // Perfil disperso: ninguna dimensión se separa entre las 4 más altas.
+  // Unas respuestas planas tampoco muestran una inclinación clara, así que
+  // también cuentan como disperso (la IA lo comunica con honestidad).
+  const diferencia1vs4 = puntajes.length >= 4 ? puntajes[0].suma - puntajes[3].suma : Infinity;
+  const esPerfilDisperso = esRespuestaPlana || diferencia1vs4 <= PASOS_DISPERSO_1_VS_4;
+
+  // Disperso → top 3. Si no, top 2, más la 3ª solo si empata EXACTO con la
+  // 2ª (así el desempate no depende del orden de las preguntas).
+  const empate2y3 = puntajes.length >= 3 && puntajes[1].suma === puntajes[2].suma;
+  const cuantas = esPerfilDisperso || empate2y3 ? 3 : 2;
+  const dimensionesElegidas = puntajes.slice(0, cuantas).map((p) => p.dimension);
 
   return {
     perfil_dimensiones: dimensionesElegidas,
     es_perfil_disperso: esPerfilDisperso,
+    es_respuesta_plana: esRespuestaPlana,
     puntajes, // se guarda completo (suma + puntaje normalizado) por si se quiere mostrar un detalle visual
   };
 }
@@ -415,8 +443,11 @@ export async function completarTest({
     guardarRespuestasAbiertas(sesionId, respuestasAbiertas),
   ]);
 
-  const { perfil_dimensiones, es_perfil_disperso, puntajes } = calcularPerfilDimensiones(respuestasLikert, preguntasLikert);
-  const areasCandidatas = await obtenerAreasCandidatas(perfil_dimensiones);
+  const { perfil_dimensiones, es_perfil_disperso, es_respuesta_plana, puntajes } =
+    calcularPerfilDimensiones(respuestasLikert, preguntasLikert);
+  // Los pares salen en orden de fuerza (1ª+2ª, 1ª+3ª, 2ª+3ª), así que el
+  // recorte deja las áreas de las dimensiones más altas.
+  const areasCandidatas = (await obtenerAreasCandidatas(perfil_dimensiones)).slice(0, MAX_AREAS_CANDIDATAS);
   const [carrerasPorArea, universidades] = await Promise.all([
     obtenerCarrerasPorArea(areasCandidatas),
     clasificarUniversidades({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida }),
@@ -436,6 +467,11 @@ export async function completarTest({
   // `resultado` es lo que devuelve la Edge Function (texto de la IA o el
   // resumen por defecto). Lo demás sale del motor determinístico: el perfil
   // con sus puntajes, las áreas, las carreras, los tres grupos y las becas.
-  const perfil = { puntajes, destacadas: perfil_dimensiones, esDisperso: es_perfil_disperso };
+  const perfil = {
+    puntajes,
+    destacadas: perfil_dimensiones,
+    esDisperso: es_perfil_disperso,
+    esRespuestaPlana: es_respuesta_plana,
+  };
   return { sesionId, perfil, resultado, areasCandidatas, carrerasPorArea, universidades, becas };
 }
