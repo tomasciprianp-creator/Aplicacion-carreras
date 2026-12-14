@@ -116,7 +116,7 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
       bloque({
         titulo: "Lo que vemos en tus respuestas",
         badge: ["ia", "Con IA"],
-        sub: "Escrito por inteligencia artificial a partir de tu perfil y tus tres respuestas abiertas.",
+        sub: "Escrito por inteligencia artificial a partir de tu perfil y tus respuestas abiertas.",
         html:
           (resultado.resumen_perfil ? `<p>${escapeHtml(resultado.resumen_perfil)}</p>` : "") +
           (resultado.explicacion_areas ? `<p>${escapeHtml(resultado.explicacion_areas)}</p>` : "") +
