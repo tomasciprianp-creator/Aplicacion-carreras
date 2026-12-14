@@ -8,6 +8,7 @@
 import {
   cargarPreguntasLikert,
   cargarPreguntasAbiertas,
+  cargarAreas,
   completarTest,
 } from "./test-engine.js";
 import { renderResultado } from "./resultado.js";
@@ -24,7 +25,12 @@ const estado = {
   capituloActual: 0,
   respuestasLikert: new Map(),   // pregunta_id -> valor (1-5)
   respuestasAbiertas: new Map(), // pregunta_id -> texto
+  areas: [],                     // [{ nombre, carreras: [nombres] }], para escoger
+  areasInteres: new Set(),       // las que el estudiante ya tiene en mente
+  areasDescartadas: new Set(),   // las que definitivamente no quiere
 };
+
+const MAX_AREAS_INTERES = 3;
 
 const ETIQUETAS_ESCALA = [
   "Muy en desacuerdo",
@@ -44,7 +50,13 @@ function mostrarPantalla(nombre) {
   });
   if (nombre === "abiertas") actualizarProgreso(estado.capitulos.length + 1);
   else if (nombre !== "likert") ocultarProgreso();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  subirAlInicio();
+}
+
+// Cada cambio de pantalla o de capítulo empieza arriba, de una vez (sin
+// animación), para que no se vea el final de la parte anterior.
+function subirAlInicio() {
+  window.scrollTo({ top: 0, left: 0, behavior: "instant" });
 }
 
 function mostrarError(error) {
@@ -93,13 +105,15 @@ document.getElementById("form-presupuesto").addEventListener("submit", async (ev
   boton.textContent = "Cargando preguntas…";
 
   try {
-    const [preguntasLikert, preguntasAbiertas] = await Promise.all([
+    const [preguntasLikert, preguntasAbiertas, areas] = await Promise.all([
       cargarPreguntasLikert(),
       cargarPreguntasAbiertas(),
+      cargarAreas(),
     ]);
 
     estado.preguntasLikert = preguntasLikert;
     estado.preguntasAbiertas = preguntasAbiertas;
+    estado.areas = areas;
     estado.capitulos = agruparPorDimension(preguntasLikert);
     estado.capituloActual = 0;
 
@@ -151,6 +165,7 @@ function renderCapituloLikert() {
 
   document.getElementById("btn-likert-back").disabled = estado.capituloActual === 0;
   actualizarTextoBotonSiguiente();
+  subirAlInicio();
 }
 
 function renderPreguntaLikert(pregunta) {
@@ -271,6 +286,94 @@ function renderPreguntasAbiertas() {
     wrapper.appendChild(textarea);
     contenedor.appendChild(wrapper);
   }
+
+  renderSelectorAreas();
+}
+
+// ---------------------------------------------------------------------
+// Pantalla 3b — Carreras que ya tiene en mente y las que no quiere.
+// Se escogen de la lista de áreas (no se adivina desde el texto libre), así
+// el resultado puede ponerlas arriba o quitarlas sin equivocarse.
+// ---------------------------------------------------------------------
+
+function renderSelectorAreas() {
+  const contenedor = document.getElementById("areas-selector");
+  if (!contenedor) return;
+  contenedor.innerHTML = "";
+  if (!estado.areas.length) {
+    contenedor.hidden = true;
+    return;
+  }
+  contenedor.hidden = false;
+
+  contenedor.appendChild(
+    grupoAreas({
+      tipo: "interes",
+      titulo: "¿Ya tienes alguna carrera en mente?",
+      ayuda: `Opcional. Marca hasta ${MAX_AREAS_INTERES}. Te las mostramos de primeras en tu resultado.`,
+      seleccion: estado.areasInteres,
+      otra: estado.areasDescartadas,
+      maximo: MAX_AREAS_INTERES,
+    }),
+  );
+  contenedor.appendChild(
+    grupoAreas({
+      tipo: "descartada",
+      titulo: "¿Hay alguna que definitivamente no quieras estudiar?",
+      ayuda: "Opcional. No te la vamos a recomendar.",
+      seleccion: estado.areasDescartadas,
+      otra: estado.areasInteres,
+      maximo: Infinity,
+    }),
+  );
+}
+
+function grupoAreas({ tipo, titulo, ayuda, seleccion, otra, maximo }) {
+  const fieldset = document.createElement("fieldset");
+  fieldset.className = `areas-grupo areas-grupo--${tipo}`;
+  fieldset.innerHTML = `<legend>${titulo}</legend><p class="areas-grupo__ayuda">${ayuda}</p>`;
+
+  const lista = document.createElement("div");
+  lista.className = "areas-opciones";
+
+  for (const { nombre, carreras } of estado.areas) {
+    const opcion = document.createElement("label");
+    opcion.className = "area-opcion";
+    const ejemplos = carreras.filter((c) => c !== nombre).slice(0, 3);
+    opcion.title = carreras.join(", ");
+
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = nombre;
+    input.checked = seleccion.has(nombre);
+    input.disabled = otra.has(nombre);
+    input.addEventListener("change", () => {
+      if (input.checked && seleccion.size >= maximo) {
+        input.checked = false;
+        return;
+      }
+      if (input.checked) seleccion.add(nombre);
+      else seleccion.delete(nombre);
+      // Una misma área no puede estar en las dos listas.
+      renderSelectorAreas();
+      document
+        .querySelector(`.areas-grupo--${tipo} input[value="${CSS.escape(nombre)}"]`)
+        ?.focus({ preventScroll: true });
+    });
+
+    const texto = document.createElement("span");
+    texto.className = "area-opcion__texto";
+    texto.innerHTML = `<strong></strong>${ejemplos.length ? "<small></small>" : ""}`;
+    texto.querySelector("strong").textContent = nombre;
+    if (ejemplos.length) texto.querySelector("small").textContent = `También: ${ejemplos.join(", ")}`;
+
+    opcion.appendChild(input);
+    opcion.appendChild(texto);
+    lista.appendChild(opcion);
+  }
+
+  fieldset.appendChild(lista);
+  return fieldset;
 }
 
 document.getElementById("btn-abiertas-back").addEventListener("click", () => {
@@ -311,6 +414,8 @@ document.getElementById("btn-abiertas-submit").addEventListener("click", async (
       respuestasLikert,
       preguntasLikert: estado.preguntasLikert,
       respuestasAbiertas,
+      areasInteres: [...estado.areasInteres],
+      areasDescartadas: [...estado.areasDescartadas],
       email: estado.presupuesto.email,
     });
 
@@ -333,6 +438,8 @@ function reiniciar() {
   estado.capituloActual = 0;
   estado.respuestasLikert.clear();
   estado.respuestasAbiertas.clear();
+  estado.areasInteres.clear();
+  estado.areasDescartadas.clear();
   document.getElementById("resultado-contenido").innerHTML = "";
   mostrarPantalla("intro");
 }

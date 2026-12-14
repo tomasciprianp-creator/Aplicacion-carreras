@@ -12,6 +12,8 @@
 //   carrerasPorArea  → [{ area, carreras: [nombres] }]
 //   universidades    → { dentro, encima, publicas }
 //   becas            → { generales, porUniversidad }
+//   pedidas          → [{ area, enPerfil, carreras }] las que el estudiante marcó
+//   quitadas         → áreas que habrían salido pero dijo que no quiere
 
 const DESCRIPCION_DIMENSION = {
   "Analítico": "Te gusta entender cómo funcionan las cosas, con números y lógica.",
@@ -28,7 +30,7 @@ const AVISO_FIJO =
 
 const formatoPesos = (valor) => "$" + Number(valor).toLocaleString("es-CO");
 
-export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea, universidades, becas }) {
+export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea, universidades, becas, pedidas = [], quitadas = [] }) {
   contenedor.innerHTML = "";
   const destacadas = perfil?.destacadas ?? [];
 
@@ -50,6 +52,32 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
       "<strong>Tus respuestas fueron muy parecidas entre sí</strong>, así que el test no logra ver qué te atrae más. " +
       "Te recomendamos repetirlo respondiendo con más contraste: usa el 1 y el 2 para lo que no te gusta y el 5 solo para lo que de verdad te encanta.";
     contenedor.appendChild(aviso);
+  }
+
+  // 0c. Las carreras que el estudiante pidió, de primeras.
+  if (pedidas.length) {
+    const pedidasHtml = pedidas
+      .map(({ area, enPerfil, carreras }) => `
+        <div class="area-carreras">
+          <div class="pedida__head">
+            <span class="chip">${escapeHtml(area)}</span>
+            <span class="pedida__ajuste pedida__ajuste--${enPerfil ? "si" : "no"}">${enPerfil ? "Va con tu perfil" : "Tu perfil apunta a otras áreas"}</span>
+          </div>
+          ${carreras.length ? `<div class="carreras-tags">${carreras.map((c) => `<span>${escapeHtml(c)}</span>`).join("")}</div>` : ""}
+        </div>`)
+      .join("");
+    const algunaFuera = pedidas.some((p) => !p.enPerfil);
+    const notaFuera = algunaFuera
+      ? `<p class="nota">Que una carrera no salga de tus respuestas no significa que no puedas estudiarla. Solo quiere decir que lo que contestaste se parece más a otras áreas. Si te llama la atención, averigua el plan de estudios y habla con alguien que la esté estudiando.</p>`
+      : "";
+    contenedor.appendChild(
+      bloque({
+        titulo: pedidas.length === 1 ? "La carrera que tienes en mente" : "Las carreras que tienes en mente",
+        badge: ["calc", "Sin IA"],
+        sub: "Las marcaste al final del test. Aquí ves si van con lo que respondiste.",
+        html: pedidasHtml + notaFuera,
+      }),
+    );
   }
 
   // 1. Perfil calculado con las respuestas (sin IA).
@@ -99,6 +127,19 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
   }
 
   // 3. Áreas y carreras.
+  const notaQuitadas = quitadas.length
+    ? `<p class="nota">No incluimos ${escapeHtml(listaNatural(quitadas))} porque marcaste que no ${quitadas.length === 1 ? "la" : "las"} quieres estudiar.</p>`
+    : "";
+  if (!carrerasPorArea?.length && quitadas.length) {
+    contenedor.appendChild(
+      bloque({
+        titulo: "Áreas y carreras para ti",
+        badge: ["calc", "Sin IA"],
+        sub: "Salen de cruzar tus dimensiones más fuertes con nuestra lista de 55 carreras.",
+        html: `<p>Todas las áreas que salían de tus respuestas las marcaste como que no te interesan. Prueba hacer el test otra vez respondiendo con más contraste.</p>${notaQuitadas}`,
+      }),
+    );
+  }
   if (carrerasPorArea?.length) {
     const areasHtml = carrerasPorArea
       .map(({ area, carreras }) => `
@@ -112,7 +153,7 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
         titulo: "Áreas y carreras para ti",
         badge: ["calc", "Sin IA"],
         sub: "Salen de cruzar tus dimensiones más fuertes con nuestra lista de 55 carreras.",
-        html: areasHtml,
+        html: areasHtml + notaQuitadas,
       }),
     );
   }
@@ -241,6 +282,11 @@ function bloque({ titulo, badge, sub, html, extraClase = "" }) {
     <p class="resultado-bloque__sub">${escapeHtml(sub)}</p>
     ${html}`;
   return el;
+}
+
+function listaNatural(items) {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} y ${items[items.length - 1]}`;
 }
 
 function escapeHtml(texto) {

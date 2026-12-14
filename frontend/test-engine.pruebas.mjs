@@ -468,3 +468,57 @@ test("perfil disperso de 3 dimensiones consulta las 3 combinaciones y une sin du
   assert.equal(llamadasAMapeo, 3); // 3 pares posibles entre 3 dimensiones
   assert.deepEqual(areas, ["Economía"]); // unión sin duplicados
 });
+
+// ---------------------------------------------------------------------------
+// 4. ajustarAreasConPreferencias — función pura, sin red.
+// ---------------------------------------------------------------------------
+
+import { ajustarAreasConPreferencias } from "./test-engine.js";
+
+const DEL_PERFIL = ["Economía", "Ciencia de Datos", "Ingeniería Industrial", "Contaduría Pública", "Derecho", "Diseño"];
+
+test("sin preferencias, deja las 4 más fuertes en su orden", () => {
+  const r = ajustarAreasConPreferencias(DEL_PERFIL);
+  assert.deepEqual(r.areas, ["Economía", "Ciencia de Datos", "Ingeniería Industrial", "Contaduría Pública"]);
+  assert.deepEqual(r.quitadas, []);
+  assert.deepEqual(r.pedidas, []);
+});
+
+test("las áreas que no quiere se quitan y entra la siguiente", () => {
+  const r = ajustarAreasConPreferencias(DEL_PERFIL, { areasDescartadas: ["Ciencia de Datos"] });
+  assert.deepEqual(r.areas, ["Economía", "Ingeniería Industrial", "Contaduría Pública", "Derecho"]);
+  assert.deepEqual(r.quitadas, ["Ciencia de Datos"]);
+});
+
+test("quitar un área que no iba a salir no se reporta como quitada", () => {
+  const r = ajustarAreasConPreferencias(DEL_PERFIL, { areasDescartadas: ["Diseño", "Medicina"] });
+  assert.deepEqual(r.quitadas, []);
+  assert.equal(r.areas.length, 4);
+});
+
+test("las que pidió y salen del perfil suben al principio", () => {
+  const r = ajustarAreasConPreferencias(DEL_PERFIL, { areasInteres: ["Derecho", "Contaduría Pública"] });
+  assert.deepEqual(r.areas, ["Contaduría Pública", "Derecho", "Economía", "Ciencia de Datos"]);
+  assert.deepEqual(r.pedidas, [
+    { area: "Derecho", enPerfil: true },
+    { area: "Contaduría Pública", enPerfil: true },
+  ]);
+});
+
+test("una pedida que no sale del perfil no se mete en las candidatas", () => {
+  const r = ajustarAreasConPreferencias(DEL_PERFIL, { areasInteres: ["Medicina"] });
+  assert.ok(!r.areas.includes("Medicina"));
+  assert.deepEqual(r.pedidas, [{ area: "Medicina", enPerfil: false }]);
+});
+
+test("si un área está en las dos listas, gana la de no la quiero", () => {
+  const r = ajustarAreasConPreferencias(DEL_PERFIL, { areasInteres: ["Economía"], areasDescartadas: ["Economía"] });
+  assert.ok(!r.areas.includes("Economía"));
+  assert.deepEqual(r.pedidas, []);
+});
+
+test("si quita todas las del perfil, queda vacío sin romperse", () => {
+  const r = ajustarAreasConPreferencias(["Economía", "Derecho"], { areasDescartadas: ["Economía", "Derecho"] });
+  assert.deepEqual(r.areas, []);
+  assert.deepEqual(r.quitadas, ["Economía", "Derecho"]);
+});

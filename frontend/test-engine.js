@@ -42,6 +42,23 @@ export async function cargarPreguntasAbiertas() {
   return data;
 }
 
+// Áreas con sus carreras, para que el estudiante marque las que ya tiene en
+// mente y las que no quiere. Si falla, el test sigue sin ese paso.
+export async function cargarAreas() {
+  const { data, error } = await supabase
+    .from("areas_carrera")
+    .select("nombre, carreras(nombre)")
+    .order("nombre");
+  if (error) {
+    console.warn(`Áreas no disponibles: ${error.message}`);
+    return [];
+  }
+  return (data ?? []).map((a) => ({
+    nombre: a.nombre,
+    carreras: (a.carreras ?? []).map((c) => c.nombre).sort((x, y) => x.localeCompare(y, "es")),
+  }));
+}
+
 // ---------------------------------------------------------------------------
 // Cálculo del perfil de dimensiones — determinístico, fórmula fija.
 //
@@ -179,6 +196,35 @@ export async function obtenerAreasCandidatas(perfilDimensiones) {
   }
 
   return [...areasEncontradas];
+}
+
+// ---------------------------------------------------------------------------
+// Ajuste con lo que el estudiante marcó — función pura, sin red.
+//
+//   1. Las áreas que dijo que no quiere se quitan siempre.
+//   2. De las que quedan, las que pidió suben al principio (el resto conserva
+//      su orden de fuerza) y se recorta a MAX_AREAS_CANDIDATAS.
+//
+// areasDelPerfil: todas las áreas que salen del perfil, en orden de fuerza.
+// Devuelve:
+//   areas:          las que se muestran y se le pasan a la IA.
+//   quitadas:       las que habrían salido pero se quitaron por no gustarle.
+//   pedidas:        [{ area, enPerfil }] en el orden en que las marcó;
+//                   enPerfil dice si también salen de sus respuestas.
+// ---------------------------------------------------------------------------
+
+export function ajustarAreasConPreferencias(areasDelPerfil, { areasInteres = [], areasDescartadas = [] } = {}) {
+  const descartadas = new Set(areasDescartadas);
+  const interes = areasInteres.filter((a) => !descartadas.has(a));
+
+  const quitadas = areasDelPerfil.slice(0, MAX_AREAS_CANDIDATAS).filter((a) => descartadas.has(a));
+  const permitidas = areasDelPerfil.filter((a) => !descartadas.has(a));
+  const primero = permitidas.filter((a) => interes.includes(a));
+  const despues = permitidas.filter((a) => !interes.includes(a));
+  const areas = [...primero, ...despues].slice(0, MAX_AREAS_CANDIDATAS);
+
+  const pedidas = interes.map((area) => ({ area, enPerfil: areas.includes(area) }));
+  return { areas, quitadas, pedidas };
 }
 
 // ---------------------------------------------------------------------------
@@ -335,19 +381,28 @@ export async function obtenerBecas({ ciudadPreferida, idsDentro = [] }) {
 // Persistencia de la sesión y las respuestas del estudiante
 // ---------------------------------------------------------------------------
 
-export async function crearSesion({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida }) {
+export async function crearSesion({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres = [], areasDescartadas = [] }) {
   // El id se genera en el cliente porque RLS no permite a anon leer
   // sesiones_test: un insert(...).select() fallaría al intentar devolver la fila.
   const id = crypto.randomUUID();
-  const { error } = await supabase
-    .from("sesiones_test")
-    .insert({
-      id,
-      presupuesto_semestre_max: presupuestoMax,
-      estrato: estrato ?? null,
-      sisben_grupo: sisbenGrupo ?? null,
-      ciudad_preferida: ciudadPreferida ?? "Bogotá",
-    });
+  const fila = {
+    id,
+    presupuesto_semestre_max: presupuestoMax,
+    estrato: estrato ?? null,
+    sisben_grupo: sisbenGrupo ?? null,
+    ciudad_preferida: ciudadPreferida ?? "Bogotá",
+    areas_interes: areasInteres,
+    areas_descartadas: areasDescartadas,
+  };
+  let { error } = await supabase.from("sesiones_test").insert(fila);
+
+  // Si la base todavía no tiene las columnas de la migración 0006, se guarda
+  // la sesión sin ellas en vez de romper el test.
+  if (error && /areas_(interes|descartadas)/.test(error.message)) {
+    console.warn("Sin columnas de preferencias (falta 0006); se guarda sin ellas.");
+    const { areas_interes, areas_descartadas, ...sinPreferencias } = fila;
+    ({ error } = await supabase.from("sesiones_test").insert(sinPreferencias));
+  }
 
   if (error) throw new Error(`Error creando sesión: ${error.message}`);
   return id;
@@ -434,9 +489,12 @@ export async function generarResultado({ sesionId, universidadIds, perfilDimensi
 export async function completarTest({
   presupuestoMax, estrato, sisbenGrupo, ciudadPreferida,
   respuestasLikert, preguntasLikert, respuestasAbiertas,
+  areasInteres = [], areasDescartadas = [],
   email,
 }) {
-  const sesionId = await crearSesion({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida });
+  const sesionId = await crearSesion({
+    presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres, areasDescartadas,
+  });
 
   await Promise.all([
     guardarRespuestasLikert(sesionId, respuestasLikert),
@@ -447,11 +505,17 @@ export async function completarTest({
     calcularPerfilDimensiones(respuestasLikert, preguntasLikert);
   // Los pares salen en orden de fuerza (1ª+2ª, 1ª+3ª, 2ª+3ª), así que el
   // recorte deja las áreas de las dimensiones más altas.
-  const areasCandidatas = (await obtenerAreasCandidatas(perfil_dimensiones)).slice(0, MAX_AREAS_CANDIDATAS);
-  const [carrerasPorArea, universidades] = await Promise.all([
+  const preferencias = ajustarAreasConPreferencias(await obtenerAreasCandidatas(perfil_dimensiones), {
+    areasInteres,
+    areasDescartadas,
+  });
+  const areasCandidatas = preferencias.areas;
+  const [carrerasPorArea, carrerasPedidas, universidades] = await Promise.all([
     obtenerCarrerasPorArea(areasCandidatas),
+    obtenerCarrerasPorArea(preferencias.pedidas.map((p) => p.area)),
     clasificarUniversidades({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida }),
   ]);
+  const pedidas = preferencias.pedidas.map((p, i) => ({ ...p, carreras: carrerasPedidas[i]?.carreras ?? [] }));
 
   const becas = await obtenerBecas({ ciudadPreferida, idsDentro: universidades.dentro.map((u) => u.id) });
 
@@ -473,5 +537,8 @@ export async function completarTest({
     esDisperso: es_perfil_disperso,
     esRespuestaPlana: es_respuesta_plana,
   };
-  return { sesionId, perfil, resultado, areasCandidatas, carrerasPorArea, universidades, becas };
+  return {
+    sesionId, perfil, resultado, areasCandidatas, carrerasPorArea, universidades, becas,
+    pedidas, quitadas: preferencias.quitadas,
+  };
 }

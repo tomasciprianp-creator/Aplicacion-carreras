@@ -842,3 +842,112 @@ h2 {
   color: var(--color-ink-soft);
   text-align: center;
 }
+
+/* ---------------------------------------------------------------------
+   Carreras en mente / descartadas (pantalla de preguntas abiertas)
+--------------------------------------------------------------------- */
+
+.areas-selector {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.areas-grupo {
+  background: var(--color-surface);
+  border: none;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 18px;
+  margin: 0;
+  min-width: 0;
+}
+
+.areas-grupo legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.areas-grupo__ayuda {
+  clear: both;
+  font-size: 14px;
+  color: var(--color-ink-soft);
+  margin: 4px 0 12px;
+}
+
+.areas-opciones {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+
+.area-opcion {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.area-opcion input {
+  margin: 3px 0 0;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--color-ink);
+}
+
+.area-opcion__texto { display: flex; flex-direction: column; gap: 2px; }
+.area-opcion__texto strong { font-size: 14px; font-weight: 600; }
+.area-opcion__texto small { font-size: 12px; color: var(--color-ink-faint); line-height: 1.35; }
+
+.areas-grupo--interes .area-opcion:has(input:checked) {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.areas-grupo--descartada .area-opcion:has(input:checked) {
+  border-color: var(--color-error);
+  background: var(--color-error-soft);
+}
+
+.areas-grupo--descartada .area-opcion:has(input:checked) strong {
+  text-decoration: line-through;
+}
+
+.area-opcion:has(input:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.area-opcion:has(input:focus-visible) {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 1px;
+}
+
+/* Bloque "Las carreras que tienes en mente" en el resultado */
+
+.pedida__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pedida__ajuste {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.pedida__ajuste--si { background: var(--color-ia-soft); color: var(--color-ia); }
+.pedida__ajuste--no { background: var(--color-surface-2); color: var(--color-ink-soft); border: 1px solid var(--color-line); }
