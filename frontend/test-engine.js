@@ -270,13 +270,74 @@ function normalizarTexto(texto) {
   return (texto ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
 }
 
-export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida }) {
-  const { data: universidades, error } = await supabase
-    .from("universidades")
-    .select("id, nombre, ciudad, tipo_costo, costo_fijo, fuente_confiable, costos_por_estrato(estrato, costo)")
-    .order("nombre");
+const METODOLOGIAS_PRESENCIALES = ["Presencial", "Presencial-Virtual"];
 
+// Ciudades donde hay al menos una universidad que el test puede mostrar
+// (pública, o privada con precio cargado). Para el selector de la portada.
+export async function cargarCiudades() {
+  const { data, error } = await supabase
+    .from("oferta_programas")
+    .select("ciudad")
+    .not("universidad_id", "is", null)
+    .in("metodologia", METODOLOGIAS_PRESENCIALES);
+  if (error) {
+    console.warn(`Ciudades no disponibles: ${error.message}`);
+    return [];
+  }
+  const conteo = new Map();
+  for (const { ciudad } of data ?? []) conteo.set(ciudad, (conteo.get(ciudad) ?? 0) + 1);
+  return [...conteo.keys()].sort((a, b) => a.localeCompare(b, "es"));
+}
+
+// Solo entran universidades que ofrecen, en la ciudad escogida y de forma
+// presencial, al menos una de las `carreras` (las de las áreas recomendadas y
+// las que el estudiante pidió). Cada universidad trae cuáles ofrece.
+//
+// Costo: si hay precio para esa carrera en `precios_programa`, se usa ese;
+// si no, el precio general de la universidad. El grupo se decide con la más
+// barata de las carreras que ofrece.
+export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, carreras = [] }) {
+  const vacio = { dentro: [], encima: [], publicas: [], idsParaIA: [] };
+  if (!carreras.length) return vacio;
+
+  let consulta = supabase
+    .from("oferta_programas")
+    .select("universidad_id, municipio, carrera_id, carreras!inner(nombre)")
+    .not("universidad_id", "is", null)
+    .in("metodologia", METODOLOGIAS_PRESENCIALES)
+    .in("carreras.nombre", carreras);
+  if (ciudadPreferida) consulta = consulta.eq("ciudad", ciudadPreferida);
+  const { data: oferta, error: errorOferta } = await consulta;
+  if (errorOferta) throw new Error(`Error cargando la oferta de carreras: ${errorOferta.message}`);
+
+  const porUniversidad = new Map(); // id -> { carreras: Map(nombre -> carrera_id), municipios: Set }
+  for (const fila of oferta ?? []) {
+    if (!porUniversidad.has(fila.universidad_id)) {
+      porUniversidad.set(fila.universidad_id, { carreras: new Map(), municipios: new Set() });
+    }
+    const item = porUniversidad.get(fila.universidad_id);
+    item.carreras.set(fila.carreras.nombre, fila.carrera_id);
+    item.municipios.add(fila.municipio);
+  }
+  const ids = [...porUniversidad.keys()];
+  if (!ids.length) return vacio;
+
+  const [{ data: universidades, error }, { data: precios, error: errorPrecios }] = await Promise.all([
+    supabase
+      .from("universidades")
+      .select("id, nombre, ciudad, tipo_costo, costo_fijo, fuente_confiable, costos_por_estrato(estrato, costo)")
+      .in("id", ids)
+      .order("nombre"),
+    supabase.from("precios_programa").select("universidad_id, carrera_id, ciudad, costo, fuente_confiable").in("universidad_id", ids),
+  ]);
   if (error) throw new Error(`Error cargando universidades: ${error.message}`);
+  if (errorPrecios) console.warn(`Precios por carrera no disponibles: ${errorPrecios.message}`);
+
+  const precioDe = new Map(); // `${universidad}|${carrera}` -> fila
+  for (const p of precios ?? []) {
+    if (ciudadPreferida && p.ciudad !== ciudadPreferida) continue;
+    precioDe.set(`${p.universidad_id}|${p.carrera_id}`, p);
+  }
 
   const calificaMatriculaCero =
     (estrato != null && estrato <= 3) ||
@@ -286,32 +347,55 @@ export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenG
   const grupos = { dentro: [], encima: [], publicas: [] };
 
   for (const u of universidades ?? []) {
-    if (ciudadPreferida && normalizarTexto(u.ciudad) !== normalizarTexto(ciudadPreferida)) continue;
-
-    const base = { id: u.id, nombre: u.nombre, ciudad: u.ciudad, verificada: u.fuente_confiable !== false };
+    const { carreras: ofrecidas, municipios } = porUniversidad.get(u.id);
+    const municipio = [...municipios].find((m) => m !== ciudadPreferida) ?? null;
+    const base = {
+      id: u.id,
+      nombre: u.nombre,
+      ciudad: ciudadPreferida || u.ciudad,
+      municipio, // p. ej. "Chía" cuando la ciudad escogida es Bogotá
+      verificada: u.fuente_confiable !== false,
+      carreras: [...ofrecidas.keys()].sort((a, b) => a.localeCompare(b, "es")),
+    };
 
     if (u.tipo_costo === "matricula_cero") {
       grupos.publicas.push({ ...base, costo: null, califica: calificaMatriculaCero });
       continue;
     }
 
-    // Costo que le aplica a este estudiante.
-    let costo = null;
+    // Costo general que le aplica a este estudiante.
+    let costoGeneral = null;
     if (u.tipo_costo === "fijo") {
-      costo = Number(u.costo_fijo);
+      costoGeneral = Number(u.costo_fijo);
     } else if (estrato != null) {
       // variable_estrato: sin estrato no se puede saber el costo real, así
       // que se excluye en vez de asumir el valor más bajo.
       const filaEstrato = (u.costos_por_estrato ?? []).find((c) => c.estrato === estrato);
-      if (filaEstrato) costo = Number(filaEstrato.costo);
+      if (filaEstrato) costoGeneral = Number(filaEstrato.costo);
+    }
+
+    // La carrera más barata de las que ofrece.
+    let costo = null;
+    let verificada = base.verificada;
+    const valores = new Set();
+    for (const carreraId of ofrecidas.values()) {
+      const propio = precioDe.get(`${u.id}|${carreraId}`);
+      const valor = propio ? Number(propio.costo) : costoGeneral;
+      if (valor != null) valores.add(valor);
+      if (valor != null && (costo == null || valor < costo)) {
+        costo = valor;
+        verificada = propio ? propio.fuente_confiable !== false : base.verificada;
+      }
     }
     if (costo == null) continue;
 
+    // "desde": las carreras que ofrece no cuestan todas lo mismo.
+    const item = { ...base, costo, verificada, desde: valores.size > 1 };
     if (costo <= presupuestoMax) {
-      grupos.dentro.push({ ...base, costo });
+      grupos.dentro.push(item);
     } else if (costo <= limiteEncima) {
       const porcentaje = Math.round(((costo - presupuestoMax) / presupuestoMax) * 100);
-      grupos.encima.push({ ...base, costo, porcentajeEncima: porcentaje });
+      grupos.encima.push({ ...item, porcentajeEncima: porcentaje });
     }
   }
 
@@ -510,11 +594,15 @@ export async function completarTest({
     areasDescartadas,
   });
   const areasCandidatas = preferencias.areas;
-  const [carrerasPorArea, carrerasPedidas, universidades] = await Promise.all([
+  const [carrerasPorArea, carrerasPedidas] = await Promise.all([
     obtenerCarrerasPorArea(areasCandidatas),
     obtenerCarrerasPorArea(preferencias.pedidas.map((p) => p.area)),
-    clasificarUniversidades({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida }),
   ]);
+  // Universidades: solo las que ofrecen alguna de estas carreras en su ciudad.
+  const carrerasBuscadas = [...new Set([...carrerasPorArea, ...carrerasPedidas].flatMap((a) => a.carreras))];
+  const universidades = await clasificarUniversidades({
+    presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, carreras: carrerasBuscadas,
+  });
   const pedidas = preferencias.pedidas.map((p, i) => ({ ...p, carreras: carrerasPedidas[i]?.carreras ?? [] }));
 
   const becas = await obtenerBecas({ ciudadPreferida, idsDentro: universidades.dentro.map((u) => u.id) });

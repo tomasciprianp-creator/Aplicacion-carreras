@@ -12,6 +12,22 @@ import {
   completarTest,
 } from "./test-engine.js";
 import { renderResultado } from "./resultado.js";
+import { cargarCiudades } from "./test-engine.js";
+
+// Llena el selector de ciudad con las que tienen universidades en la base.
+cargarCiudades().then((ciudades) => {
+  const select = document.getElementById("ciudadPreferida");
+  if (!ciudades.length) return;
+  const actual = select.value || "Bogotá";
+  select.innerHTML = "";
+  for (const ciudad of ciudades) {
+    const opcion = document.createElement("option");
+    opcion.value = ciudad;
+    opcion.textContent = ciudad;
+    if (ciudad === actual) opcion.selected = true;
+    select.appendChild(opcion);
+  }
+});
 
 // ---------------------------------------------------------------------
 // Estado del flujo

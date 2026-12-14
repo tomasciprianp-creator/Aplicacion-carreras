@@ -163,13 +163,13 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
   let uniHtml = "";
 
   if (!dentro.length && !encima.length && !publicas.length) {
-    uniHtml = "<p>Por ahora la plataforma solo tiene universidades de Bogotá. Si escribiste otra ciudad, vuelve a empezar con Bogotá.</p>";
+    uniHtml = "<p>Todavía no tenemos universidades con precio en tu ciudad que ofrezcan estas carreras. Estamos agregando más; mientras tanto, puedes repetir el test escogiendo una ciudad cercana.</p>";
   } else {
     uniHtml += grupoUniversidades(
       "dentro",
       "Dentro de tu presupuesto",
       dentro,
-      (u) => `${formatoPesos(u.costo)} por semestre`,
+      (u) => `${u.desde ? "desde " : ""}${formatoPesos(u.costo)} por semestre`,
       dentro.length ? "" : `<p class="universidad-card__meta">Ninguna universidad privada de la lista cabe en tu presupuesto. Mira los otros grupos.</p>`,
     );
 
@@ -178,7 +178,7 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
         "encima",
         "Un poco por encima",
         encima,
-        (u) => `${formatoPesos(u.costo)} por semestre · ${u.porcentajeEncima}% más de lo que pusiste`,
+        (u) => `${u.desde ? "desde " : ""}${formatoPesos(u.costo)} por semestre · ${u.porcentajeEncima}% más de lo que pusiste`,
         `<p class="nota">Pueden ser alcanzables con un crédito educativo (por ejemplo, ICETEX) o con la financiación de cada universidad. Pregunta antes de descartarlas.</p>`,
       );
     }
@@ -197,7 +197,7 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
     bloque({
       titulo: "Universidades",
       badge: ["calc", "Sin IA"],
-      sub: "Filtradas con el presupuesto y la ciudad que pusiste.",
+      sub: "Solo las que ofrecen tus carreras en la ciudad que escogiste, filtradas con tu presupuesto. El precio es el de la carrera más barata de las que ofrece.",
       html: uniHtml,
     }),
   );
@@ -259,7 +259,8 @@ function grupoUniversidades(tipo, titulo, lista, detalle, pie = "") {
     .map((u) => `
       <div class="universidad-card">
         <p class="universidad-card__nombre">${escapeHtml(u.nombre)}</p>
-        <p class="universidad-card__meta">${escapeHtml(u.ciudad || "")} · ${escapeHtml(detalle(u))}</p>
+        <p class="universidad-card__meta">${escapeHtml(u.municipio || u.ciudad || "")} · ${escapeHtml(detalle(u))}</p>
+        ${u.carreras?.length ? `<p class="universidad-card__carreras">Ofrece: ${escapeHtml(u.carreras.join(", "))}</p>` : ""}
         ${u.verificada ? "" : `<p class="universidad-card__confirmar">Cifra por confirmar en la página de la universidad</p>`}
       </div>`)
     .join("");

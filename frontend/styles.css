@@ -952,3 +952,10 @@ h2 {
 
 .pedida__ajuste--si { background: var(--color-ia-soft); color: var(--color-ia); }
 .pedida__ajuste--no { background: var(--color-surface-2); color: var(--color-ink-soft); border: 1px solid var(--color-line); }
+
+.universidad-card__carreras {
+  font-size: 13px;
+  color: var(--color-ink-soft);
+  margin: 6px 0 0;
+  line-height: 1.4;
+}
