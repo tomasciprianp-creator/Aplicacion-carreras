@@ -13,6 +13,7 @@ import {
 } from "./test-engine.js";
 import { renderResultado } from "./resultado.js";
 import { cargarCiudades } from "./test-engine.js";
+import { guardarAvance, leerAvance, borrarAvance } from "./avance.js";
 
 // Llena el selector de ciudad con las que tienen universidades en la base.
 cargarCiudades().then((ciudades) => {
@@ -44,7 +45,16 @@ const estado = {
   areas: [],                     // [{ nombre, carreras: [nombres] }], para escoger
   areasInteres: new Set(),       // las que el estudiante ya tiene en mente
   areasDescartadas: new Set(),   // las que definitivamente no quiere
+  pantalla: "likert",            // "likert" o "abiertas": dónde retomar
+  sesionId: null,                // id del envío; se reutiliza al reintentar
 };
+
+// Guarda el avance después de cada cambio. Si cambió una respuesta, el envío
+// anterior ya no corresponde: el próximo lleva un id nuevo.
+function registrarCambio() {
+  estado.sesionId = null;
+  guardarAvance(estado);
+}
 
 const MAX_AREAS_INTERES = 3;
 
@@ -75,8 +85,13 @@ function subirAlInicio() {
   window.scrollTo({ top: 0, left: 0, behavior: "instant" });
 }
 
-function mostrarError(error) {
+// Qué hace el botón "Intentar de nuevo" según dónde ocurrió el error.
+let accionReintentar = null;
+
+function mostrarError(error, reintentar) {
   console.error(error);
+  accionReintentar = reintentar;
+  document.getElementById("error-guardado").hidden = !leerAvance();
   document.getElementById("error-mensaje").textContent =
     error?.message || "Error desconocido. Intenta de nuevo en unos minutos.";
   mostrarPantalla("error");
@@ -121,27 +136,85 @@ document.getElementById("form-presupuesto").addEventListener("submit", async (ev
   boton.textContent = "Cargando preguntas…";
 
   try {
-    const [preguntasLikert, preguntasAbiertas, areas] = await Promise.all([
-      cargarPreguntasLikert(),
-      cargarPreguntasAbiertas(),
-      cargarAreas(),
-    ]);
-
-    estado.preguntasLikert = preguntasLikert;
-    estado.preguntasAbiertas = preguntasAbiertas;
-    estado.areas = areas;
-    estado.capitulos = agruparPorDimension(preguntasLikert);
-    estado.capituloActual = 0;
-
+    // Empezar por el formulario es un test nuevo: reemplaza el avance viejo.
+    await cargarCatalogos();
+    limpiarRespuestas();
     renderCapituloLikert();
     mostrarPantalla("likert");
   } catch (error) {
-    mostrarError(error);
+    mostrarError(error, () => {
+      mostrarPantalla("intro");
+      form.requestSubmit();
+    });
   } finally {
     boton.disabled = false;
     boton.textContent = "Comenzar el test";
   }
 });
+
+async function cargarCatalogos() {
+  const [preguntasLikert, preguntasAbiertas, areas] = await Promise.all([
+    cargarPreguntasLikert(),
+    cargarPreguntasAbiertas(),
+    cargarAreas(),
+  ]);
+  estado.preguntasLikert = preguntasLikert;
+  estado.preguntasAbiertas = preguntasAbiertas;
+  estado.areas = areas;
+  estado.capitulos = agruparPorDimension(preguntasLikert);
+}
+
+// ---------------------------------------------------------------------
+// Retomar un test sin terminar
+// ---------------------------------------------------------------------
+
+function mostrarOpcionContinuar() {
+  const avance = leerAvance();
+  document.getElementById("continuar").hidden = !avance;
+  if (!avance) return;
+  const n = avance.respuestasLikert.length;
+  document.getElementById("continuar-detalle").textContent =
+    `Llevas ${n} ${n === 1 ? "frase respondida" : "frases respondidas"} de 42. Si empiezas uno nuevo, se borran.`;
+}
+
+async function continuarTest() {
+  const avance = leerAvance();
+  if (!avance) return mostrarOpcionContinuar();
+  const boton = document.getElementById("btn-continuar");
+  boton.disabled = true;
+  try {
+    await cargarCatalogos();
+    // Solo se recuperan respuestas de preguntas que siguen existiendo.
+    const likert = new Set(estado.preguntasLikert.map((p) => p.id));
+    const abiertas = new Set(estado.preguntasAbiertas.map((p) => p.id));
+    const areas = new Set(estado.areas.map((a) => a.nombre));
+    estado.presupuesto = { ...avance.presupuesto, email: null };
+    estado.respuestasLikert = new Map(avance.respuestasLikert.filter(([id]) => likert.has(id)));
+    estado.respuestasAbiertas = new Map(avance.respuestasAbiertas.filter(([id]) => abiertas.has(id)));
+    estado.areasInteres = new Set((avance.areasInteres ?? []).filter((a) => areas.has(a)));
+    estado.areasDescartadas = new Set((avance.areasDescartadas ?? []).filter((a) => areas.has(a)));
+    estado.sesionId = avance.sesionId ?? null;
+
+    const incompleto = estado.capitulos.findIndex((c) => c.preguntas.some((p) => !estado.respuestasLikert.has(p.id)));
+    if (avance.pantalla === "abiertas" && incompleto === -1) {
+      estado.capituloActual = estado.capitulos.length - 1;
+      irAAbiertas();
+    } else {
+      const ultimo = Math.min(avance.capituloActual ?? 0, estado.capitulos.length - 1);
+      estado.capituloActual = incompleto === -1 ? ultimo : Math.min(ultimo, incompleto);
+      renderCapituloLikert();
+      mostrarPantalla("likert");
+    }
+  } catch (error) {
+    mostrarError(error, continuarTest);
+  } finally {
+    boton.disabled = false;
+  }
+}
+
+document.getElementById("btn-continuar").addEventListener("click", continuarTest);
+document.getElementById("btn-descartar").addEventListener("click", reiniciar);
+mostrarOpcionContinuar();
 
 function agruparPorDimension(preguntas) {
   const orden = [];
@@ -165,6 +238,8 @@ function agruparPorDimension(preguntas) {
 
 function renderCapituloLikert() {
   const capitulo = estado.capitulos[estado.capituloActual];
+  estado.pantalla = "likert";
+  if (estado.respuestasLikert.size) guardarAvance(estado);
   actualizarProgreso(estado.capituloActual + 1);
   document.getElementById("likert-aviso").hidden = true;
 
@@ -210,6 +285,7 @@ function renderPreguntaLikert(pregunta) {
     if (valorGuardado === valor) input.checked = true;
     input.addEventListener("change", () => {
       estado.respuestasLikert.set(pregunta.id, valor);
+      registrarCambio();
       wrapper.dataset.falta = "false";
       if (capituloEstaCompleto()) document.getElementById("likert-aviso").hidden = true;
       actualizarTextoBotonSiguiente();
@@ -270,9 +346,15 @@ document.getElementById("btn-likert-next").addEventListener("click", () => {
     return;
   }
 
+  irAAbiertas();
+});
+
+function irAAbiertas() {
+  estado.pantalla = "abiertas";
+  guardarAvance(estado);
   renderPreguntasAbiertas();
   mostrarPantalla("abiertas");
-});
+}
 
 // ---------------------------------------------------------------------
 // Pantalla 3 — Preguntas abiertas
@@ -296,6 +378,7 @@ function renderPreguntasAbiertas() {
     textarea.value = estado.respuestasAbiertas.get(pregunta.id) || "";
     textarea.addEventListener("input", () => {
       estado.respuestasAbiertas.set(pregunta.id, textarea.value);
+      registrarCambio();
     });
 
     wrapper.appendChild(label);
@@ -370,6 +453,7 @@ function grupoAreas({ tipo, titulo, ayuda, seleccion, otra, maximo }) {
       }
       if (input.checked) seleccion.add(nombre);
       else seleccion.delete(nombre);
+      registrarCambio();
       // Una misma área no puede estar en las dos listas.
       renderSelectorAreas();
       document
@@ -398,7 +482,9 @@ document.getElementById("btn-abiertas-back").addEventListener("click", () => {
   mostrarPantalla("likert");
 });
 
-document.getElementById("btn-abiertas-submit").addEventListener("click", async () => {
+document.getElementById("btn-abiertas-submit").addEventListener("click", enviarTest);
+
+async function enviarTest() {
   const todasRespondidas = estado.preguntasAbiertas.every((p) => {
     const texto = estado.respuestasAbiertas.get(p.id);
     return texto && texto.trim().length > 0;
@@ -411,6 +497,9 @@ document.getElementById("btn-abiertas-submit").addEventListener("click", async (
   document.getElementById("abiertas-aviso").hidden = true;
 
   mostrarPantalla("cargando");
+  // El id se guarda antes de enviar: si algo falla, el reintento usa el mismo.
+  estado.sesionId ??= crypto.randomUUID();
+  guardarAvance(estado);
 
   try {
     const respuestasLikert = [...estado.respuestasLikert.entries()].map(([pregunta_id, valor]) => ({
@@ -423,6 +512,7 @@ document.getElementById("btn-abiertas-submit").addEventListener("click", async (
     }));
 
     const datos = await completarTest({
+      sesionId: estado.sesionId,
       presupuestoMax: estado.presupuesto.presupuestoMax,
       estrato: estado.presupuesto.estrato,
       sisbenGrupo: estado.presupuesto.sisbenGrupo,
@@ -436,11 +526,12 @@ document.getElementById("btn-abiertas-submit").addEventListener("click", async (
     });
 
     renderResultado(document.getElementById("resultado-contenido"), datos);
+    borrarAvance();
     mostrarPantalla("resultado");
   } catch (error) {
-    mostrarError(error);
+    mostrarError(error, enviarTest);
   }
-});
+}
 
 // ---------------------------------------------------------------------
 // Pantalla 5 — Resultado (el dibujo está en resultado.js)
@@ -450,18 +541,29 @@ document.getElementById("btn-imprimir").addEventListener("click", () => window.p
 
 document.getElementById("btn-reiniciar").addEventListener("click", reiniciar);
 
-function reiniciar() {
+function limpiarRespuestas() {
   estado.capituloActual = 0;
   estado.respuestasLikert.clear();
   estado.respuestasAbiertas.clear();
   estado.areasInteres.clear();
   estado.areasDescartadas.clear();
+  estado.sesionId = null;
+  borrarAvance();
+}
+
+function reiniciar() {
+  limpiarRespuestas();
   document.getElementById("resultado-contenido").innerHTML = "";
+  mostrarOpcionContinuar();
   mostrarPantalla("intro");
 }
 
 // ---------------------------------------------------------------------
-// Pantalla de error — volver al inicio
+// Pantalla de error — reintentar o volver al inicio, sin borrar respuestas
 // ---------------------------------------------------------------------
 
-document.getElementById("btn-error-reintentar").addEventListener("click", reiniciar);
+document.getElementById("btn-error-reintentar").addEventListener("click", () => accionReintentar?.());
+document.getElementById("btn-error-inicio").addEventListener("click", () => {
+  mostrarOpcionContinuar();
+  mostrarPantalla("intro");
+});

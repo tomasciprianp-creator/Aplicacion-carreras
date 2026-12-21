@@ -465,10 +465,14 @@ export async function obtenerBecas({ ciudadPreferida, idsDentro = [] }) {
 // Persistencia de la sesión y las respuestas del estudiante
 // ---------------------------------------------------------------------------
 
-export async function crearSesion({ presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres = [], areasDescartadas = [] }) {
+// Código de Postgres para "esa fila ya existe". Al reintentar un envío con el
+// mismo id significa que el intento anterior sí alcanzó a guardar: no es error.
+const YA_EXISTE = "23505";
+
+export async function crearSesion({ sesionId, presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres = [], areasDescartadas = [] }) {
   // El id se genera en el cliente porque RLS no permite a anon leer
   // sesiones_test: un insert(...).select() fallaría al intentar devolver la fila.
-  const id = crypto.randomUUID();
+  const id = sesionId ?? crypto.randomUUID();
   const fila = {
     id,
     presupuesto_semestre_max: presupuestoMax,
@@ -488,20 +492,20 @@ export async function crearSesion({ presupuestoMax, estrato, sisbenGrupo, ciudad
     ({ error } = await supabase.from("sesiones_test").insert(sinPreferencias));
   }
 
-  if (error) throw new Error(`Error creando sesión: ${error.message}`);
+  if (error && error.code !== YA_EXISTE) throw new Error(`Error creando sesión: ${error.message}`);
   return id;
 }
 
 export async function guardarRespuestasLikert(sesionId, respuestas) {
   const filas = respuestas.map((r) => ({ sesion_id: sesionId, pregunta_id: r.pregunta_id, valor: r.valor }));
   const { error } = await supabase.from("respuestas_likert").insert(filas);
-  if (error) throw new Error(`Error guardando respuestas Likert: ${error.message}`);
+  if (error && error.code !== YA_EXISTE) throw new Error(`Error guardando respuestas Likert: ${error.message}`);
 }
 
 export async function guardarRespuestasAbiertas(sesionId, respuestas) {
   const filas = respuestas.map((r) => ({ sesion_id: sesionId, pregunta_id: r.pregunta_id, respuesta: r.respuesta }));
   const { error } = await supabase.from("respuestas_abiertas").insert(filas);
-  if (error) throw new Error(`Error guardando respuestas abiertas: ${error.message}`);
+  if (error && error.code !== YA_EXISTE) throw new Error(`Error guardando respuestas abiertas: ${error.message}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -571,13 +575,14 @@ export async function generarResultado({ sesionId, universidadIds, perfilDimensi
 // ---------------------------------------------------------------------------
 
 export async function completarTest({
+  sesionId: sesionIdPrevio, // el mismo al reintentar, para no duplicar el envío
   presupuestoMax, estrato, sisbenGrupo, ciudadPreferida,
   respuestasLikert, preguntasLikert, respuestasAbiertas,
   areasInteres = [], areasDescartadas = [],
   email,
 }) {
   const sesionId = await crearSesion({
-    presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres, areasDescartadas,
+    sesionId: sesionIdPrevio, presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres, areasDescartadas,
   });
 
   await Promise.all([

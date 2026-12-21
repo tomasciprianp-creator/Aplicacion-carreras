@@ -40,6 +40,15 @@
       <li><strong>18</strong>minutos en total</li>
     </ul>
 
+    <div class="card continuar" id="continuar" hidden>
+      <p class="form-title">Tienes un test sin terminar</p>
+      <p class="form-sub" id="continuar-detalle"></p>
+      <div class="continuar__acciones">
+        <button type="button" class="btn-primary" id="btn-continuar">Continuar donde iba</button>
+        <button type="button" class="btn-secondary" id="btn-descartar">Borrar y empezar de nuevo</button>
+      </div>
+    </div>
+
     <div class="card">
     <p class="form-title">Primero, tu presupuesto</p>
     <p class="form-sub">Con esto filtramos las universidades. No pedimos tu nombre.</p>
@@ -92,7 +101,7 @@
       </div>
 
       <button type="submit" class="btn-primary btn-block">Comenzar el test</button>
-      <p class="privacy">Tus respuestas se guardan sin tu nombre y solo se usan para calcular tu resultado.</p>
+      <p class="privacy">Tus respuestas se guardan sin tu nombre y solo se usan para calcular tu resultado. Mientras haces el test, tu avance queda en este navegador para que no lo pierdas; se borra cuando ves tu resultado.</p>
     </form>
     </div>
   </section>
@@ -159,7 +168,11 @@
     <p class="eyebrow">Algo falló</p>
     <h2>No pudimos calcular tu resultado</h2>
     <p class="lede" id="error-mensaje">Error desconocido.</p>
-    <button type="button" class="btn-secondary" id="btn-error-reintentar">Volver al inicio</button>
+    <p class="lede" id="error-guardado" hidden>Tus respuestas siguen guardadas en este navegador. No tienes que repetir el test.</p>
+    <div class="continuar__acciones">
+      <button type="button" class="btn-primary" id="btn-error-reintentar">Intentar de nuevo</button>
+      <button type="button" class="btn-secondary" id="btn-error-inicio">Volver al inicio</button>
+    </div>
   </section>
 
 </main>
