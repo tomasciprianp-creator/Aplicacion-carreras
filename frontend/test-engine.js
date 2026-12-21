@@ -275,17 +275,25 @@ const METODOLOGIAS_PRESENCIALES = ["Presencial", "Presencial-Virtual"];
 // Ciudades donde hay al menos una universidad que el test puede mostrar
 // (pública, o privada con precio cargado). Para el selector de la portada.
 export async function cargarCiudades() {
-  const { data, error } = await supabase
-    .from("oferta_programas")
-    .select("ciudad")
-    .not("universidad_id", "is", null)
-    .in("metodologia", METODOLOGIAS_PRESENCIALES);
-  if (error) {
-    console.warn(`Ciudades no disponibles: ${error.message}`);
-    return [];
-  }
+  // Supabase entrega máximo 1.000 filas por consulta: se piden por páginas.
+  const PAGINA = 1000;
   const conteo = new Map();
-  for (const { ciudad } of data ?? []) conteo.set(ciudad, (conteo.get(ciudad) ?? 0) + 1);
+  for (let desde = 0; ; desde += PAGINA) {
+    const { data, error } = await supabase
+      .from("oferta_programas")
+      .select("ciudad")
+      .not("universidad_id", "is", null)
+      .in("metodologia", METODOLOGIAS_PRESENCIALES)
+      .order("id")
+      .range(desde, desde + PAGINA - 1);
+    if (error) {
+      console.warn(`Ciudades no disponibles: ${error.message}`);
+      if (!conteo.size) return [];
+      break;
+    }
+    for (const { ciudad } of data ?? []) conteo.set(ciudad, (conteo.get(ciudad) ?? 0) + 1);
+    if ((data ?? []).length < PAGINA) break;
+  }
   return [...conteo.keys()].sort((a, b) => a.localeCompare(b, "es"));
 }
 

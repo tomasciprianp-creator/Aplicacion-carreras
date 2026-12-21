@@ -18,13 +18,15 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { costoParaEstudiante, FilaOferta, FilaPrecio } from "./costos.ts";
 
 // ---------------------------------------------------------------------------
 // Tipos — reflejan el schema.sql ya definido
 // ---------------------------------------------------------------------------
 
 type Costo =
-  | { tipo: "fijo"; valor: number }
+  | { tipo: "fijo"; valor: number; desde?: boolean }
+  | { tipo: "por_confirmar" }
   | { tipo: "variable_estrato"; valores: { estrato: number; costo: number }[] }
   | { tipo: "matricula_cero" };
 
@@ -91,7 +93,7 @@ const SYSTEM_PROMPT = `Eres un asistente de orientación vocacional para estudia
 
 REGLAS ESTRICTAS — no negociables:
 
-1. NUNCA inventes ni modifiques costos, universidades, becas o programas de ayuda financiera. Usa exclusivamente los datos en "universidades_filtradas". Algunas universidades tienen costo fijo, otras varían por estrato (cita el valor del estrato correspondiente tal como aparece, nunca un promedio inventado), y otras están cubiertas por Matrícula Cero (dilo explícitamente, no muestres cifra).
+1. NUNCA inventes ni modifiques costos, universidades, becas o programas de ayuda financiera. Usa exclusivamente los datos en "universidades_filtradas". Algunas universidades tienen costo fijo, otras varían por estrato (cita el valor del estrato correspondiente tal como aparece, nunca un promedio inventado), y otras están cubiertas por Matrícula Cero (dilo explícitamente, no muestres cifra). Si el costo dice "desde", es el de la carrera más barata de las que ofrece: si lo citas, escribe también "desde".
 
 2. NUNCA sugieras una universidad que no esté en la lista "universidades_filtradas". Esa lista ya fue filtrada por presupuesto real del estudiante — agregar otra opción rompe la garantía de accesibilidad financiera que ofrece la plataforma.
 
@@ -117,7 +119,10 @@ FORMATO DE SALIDA (JSON, exactamente estas 4 claves, sin texto fuera del JSON):
 
 function formatearCosto(u: Universidad): string {
   if (u.costo.tipo === "matricula_cero") return "cubierto por Matrícula Cero (gratuito para estratos 1-3 / Sisbén A-C)";
-  if (u.costo.tipo === "fijo") return `$${u.costo.valor.toLocaleString("es-CO")} por semestre`;
+  if (u.costo.tipo === "por_confirmar") return "costo por confirmar con la universidad";
+  if (u.costo.tipo === "fijo") {
+    return `${u.costo.desde ? "desde " : ""}$${u.costo.valor.toLocaleString("es-CO")} por semestre`;
+  }
   const valores = u.costo.valores.map((v) => `estrato ${v.estrato}: $${v.costo.toLocaleString("es-CO")}`);
   return `variable por estrato (${valores.join(", ")})`;
 }
@@ -129,12 +134,38 @@ function formatearCosto(u: Universidad): string {
 async function obtenerUniversidadesPorIds(
   supabase: SupabaseClient,
   ids: string[],
+  sesionId: string,
+  areasCandidatas: string[],
 ): Promise<Universidad[]> {
   if (ids.length === 0) return [];
 
+  // Ciudad y áreas que pidió el estudiante: de la sesión guardada.
+  const { data: sesion } = await supabase
+    .from("sesiones_test")
+    .select("ciudad_preferida, areas_interes")
+    .eq("id", sesionId)
+    .maybeSingle();
+  const ciudad = (sesion?.ciudad_preferida as string | null) ?? "Bogotá";
+  const areas = [...new Set([...areasCandidatas, ...((sesion?.areas_interes as string[] | null) ?? [])])];
+
+  const [ofertaRes, preciosRes] = await Promise.all([
+    supabase
+      .from("oferta_programas")
+      .select("universidad_id, carrera_id, carreras!inner(areas_carrera!inner(nombre))")
+      .in("universidad_id", ids)
+      .eq("ciudad", ciudad)
+      .in("metodologia", ["Presencial", "Presencial-Virtual"])
+      .in("carreras.areas_carrera.nombre", areas),
+    supabase.from("precios_programa").select("universidad_id, carrera_id, costo").in("universidad_id", ids).eq("ciudad", ciudad),
+  ]);
+  if (ofertaRes.error) throw new Error(`Error consultando oferta: ${ofertaRes.error.message}`);
+  if (preciosRes.error) throw new Error(`Error consultando precios: ${preciosRes.error.message}`);
+  const oferta = (ofertaRes.data ?? []) as unknown as FilaOferta[];
+  const precios = (preciosRes.data ?? []) as unknown as FilaPrecio[];
+
   const { data: filas, error } = await supabase
     .from("universidades")
-    .select("id, nombre, tipo_costo, costo_fijo, ayuda_financiera, fuente, costos_por_estrato(estrato, costo)")
+    .select("id, nombre, ciudad, tipo_costo, costo_fijo, ayuda_financiera, fuente, costos_por_estrato(estrato, costo)")
     .in("id", ids);
 
   if (error) throw new Error(`Error consultando universidades: ${error.message}`);
@@ -142,7 +173,9 @@ async function obtenerUniversidadesPorIds(
   return (filas ?? []).map((fila: Record<string, unknown>) => {
     let costo: Costo;
     if (fila.tipo_costo === "fijo") {
-      costo = { tipo: "fijo", valor: Number(fila.costo_fijo) };
+      const general = fila.ciudad === ciudad ? Number(fila.costo_fijo) : null;
+      const propio = costoParaEstudiante(fila.id as string, general, oferta, precios);
+      costo = propio ? { tipo: "fijo", ...propio } : { tipo: "por_confirmar" };
     } else if (fila.tipo_costo === "matricula_cero") {
       costo = { tipo: "matricula_cero" };
     } else {
@@ -434,7 +467,7 @@ async function generarYGuardarResultado(
   if (existente) return existente;
 
   const [universidades, respuestasAbiertas, catalogos] = await Promise.all([
-    obtenerUniversidadesPorIds(supabase, input.universidad_ids),
+    obtenerUniversidadesPorIds(supabase, input.universidad_ids, input.sesion_id, input.areas_candidatas),
     obtenerRespuestasAbiertas(supabase, input.sesion_id),
     obtenerCatalogos(supabase).catch((err) => {
       console.error("Fallo cargando catálogos:", err);
