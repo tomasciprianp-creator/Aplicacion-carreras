@@ -27,13 +27,13 @@
 //
 // Cobertura:
 // 1. calcularPerfilDimensiones — función pura, sin red, probada exhaustivamente.
-// 2. filtrarUniversidadesPorPresupuesto y obtenerAreasCandidatas — se prueban
+// 2. clasificarUniversidades y obtenerAreasCandidatas — se prueban
 //    con un mock de `supabase` (se sobreescriben sus métodos antes de llamar),
 //    para no depender de una base de datos real ni de credenciales.
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { supabase, calcularPerfilDimensiones, filtrarUniversidadesPorPresupuesto, obtenerAreasCandidatas } from "./test-engine.js";
+import { supabase, calcularPerfilDimensiones, obtenerAreasCandidatas, costoDeCarrera, clasificarUniversidades } from "./test-engine.js";
 
 // ===========================================================================
 // 1. calcularPerfilDimensiones
@@ -220,17 +220,31 @@ test("las dimensiones se ordenan de mayor a menor suma", () => {
 });
 
 // ===========================================================================
-// 2. filtrarUniversidadesPorPresupuesto (con mock de supabase)
+// 2. clasificarUniversidades: ids que caben en el presupuesto (con mock)
 // ===========================================================================
 
-function mockSupabaseFrom(tabla, filas) {
-  supabase.from = (nombreTabla) => {
-    assert.equal(nombreTabla, tabla);
-    return {
-      select: () => Promise.resolve({ data: filas, error: null }),
-    };
+// Simula la base con una sola carrera que ofrecen todas las universidades.
+function mockSupabaseFrom(_tabla, universidades) {
+  const tablas = {
+    universidades,
+    precios_programa: [],
+    oferta_programas: universidades.map((u) => ({
+      universidad_id: u.id, municipio: u.ciudad, ciudad: u.ciudad, carrera_id: "c",
+      duracion_semestres: 10, carreras: { nombre: "Derecho" },
+    })),
+  };
+  supabase.from = (tabla) => {
+    let filas = tablas[tabla].map((f) => ({ nombre: String(f.id), ...f }));
+    const q = { then: (ok) => ok({ data: filas, error: null }) };
+    for (const m of ["select", "not", "order"]) q[m] = () => q;
+    q.in = (col, vals) => { if (col === "id") filas = filas.filter((f) => vals.includes(f.id)); return q; };
+    q.eq = (col, val) => { filas = filas.filter((f) => f[col] === val); return q; };
+    return q;
   };
 }
+
+const filtrarUniversidadesPorPresupuesto = async (datos) =>
+  (await clasificarUniversidades({ ...datos, carreras: ["Derecho"] })).idsParaIA;
 
 test("universidad tipo 'fijo' dentro de presupuesto pasa el filtro", async () => {
   mockSupabaseFrom("universidades", [
@@ -521,4 +535,49 @@ test("si quita todas las del perfil, queda vacío sin romperse", () => {
   const r = ajustarAreasConPreferencias(["Economía", "Derecho"], { areasDescartadas: ["Economía", "Derecho"] });
   assert.deepEqual(r.areas, []);
   assert.deepEqual(r.quitadas, ["Economía", "Derecho"]);
+});
+
+// ===========================================================================
+// Costo de la carrera completa
+// ===========================================================================
+
+test("costo total = precio de la carrera por sus semestres", () => {
+  const c = costoDeCarrera("Psicología", { costo: "5000000", fuente_confiable: true }, new Set([9]));
+  assert.deepEqual(c.total, [45000000, 45000000]);
+});
+
+test("con programas de distinta duración, el total es un rango", () => {
+  const c = costoDeCarrera("Finanzas", { costo: 5000000 }, new Set([10, 8]));
+  assert.deepEqual(c.semestres, [8, 10]);
+  assert.deepEqual(c.total, [40000000, 50000000]);
+});
+
+test("sin precio propio o sin duración no hay total", () => {
+  assert.equal(costoDeCarrera("Medicina", undefined, new Set([12])).total, null);
+  assert.equal(costoDeCarrera("Publicidad", { costo: 5000000 }, new Set()).total, null);
+});
+
+test("el precio general de la universidad no produce totales, y se marca lo que pasa el presupuesto", async () => {
+  const tablas = {
+    oferta_programas: [
+      { universidad_id: "u", municipio: "Bogotá", carrera_id: "a", duracion_semestres: 9, carreras: { nombre: "Derecho" } },
+      { universidad_id: "u", municipio: "Bogotá", carrera_id: "m", duracion_semestres: 12, carreras: { nombre: "Medicina" } },
+      { universidad_id: "u", municipio: "Bogotá", carrera_id: "x", duracion_semestres: 8, carreras: { nombre: "Cine" } },
+    ],
+    universidades: [{ id: "u", nombre: "U", ciudad: "Bogotá", tipo_costo: "fijo", costo_fijo: 4000000, fuente_confiable: true }],
+    precios_programa: [
+      { universidad_id: "u", carrera_id: "a", ciudad: "Bogotá", costo: 5000000, fuente_confiable: true },
+      { universidad_id: "u", carrera_id: "m", ciudad: "Bogotá", costo: 20000000, fuente_confiable: true },
+    ],
+  };
+  supabase.from = (tabla) => {
+    const q = { then: (ok) => ok({ data: tablas[tabla], error: null }) };
+    for (const m of ["select", "not", "in", "eq", "order"]) q[m] = () => q;
+    return q;
+  };
+  const { dentro } = await clasificarUniversidades({ presupuestoMax: 6000000, estrato: 3, sisbenGrupo: null, ciudadPreferida: "Bogotá", carreras: ["Derecho", "Medicina", "Cine"] });
+  const [derecho, medicina, cine] = dentro[0].costosPorCarrera;
+  assert.deepEqual([derecho.nombre, derecho.total[0], derecho.excede], ["Derecho", 45000000, false]);
+  assert.deepEqual([medicina.nombre, medicina.total[0], medicina.excede], ["Medicina", 240000000, true]);
+  assert.deepEqual([cine.nombre, cine.semestre, cine.total], ["Cine", null, null]);
 });

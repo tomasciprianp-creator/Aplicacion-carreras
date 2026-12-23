@@ -297,6 +297,23 @@ export async function cargarCiudades() {
   return [...conteo.keys()].sort((a, b) => a.localeCompare(b, "es"));
 }
 
+// Cuánto cuesta una carrera completa, a precios de hoy. Solo hay total cuando se
+// conocen las dos cosas: el precio de ESA carrera y su duración en el SNIES. El
+// precio general de la universidad no sirve: multiplicarlo daría, por ejemplo,
+// una Medicina mucho más barata de lo que es. Si hay programas de distinta
+// duración, se devuelve el rango.
+export function costoDeCarrera(nombre, precio, duraciones = new Set()) {
+  const semestre = precio ? Number(precio.costo) : null;
+  const semestres = duraciones.size ? [Math.min(...duraciones), Math.max(...duraciones)] : null;
+  return {
+    nombre,
+    semestre,
+    semestres,
+    total: semestre != null && semestres ? semestres.map((n) => n * semestre) : null,
+    verificada: precio ? precio.fuente_confiable !== false : null,
+  };
+}
+
 // Solo entran universidades que ofrecen, en la ciudad escogida y de forma
 // presencial, al menos una de las `carreras` (las de las áreas recomendadas y
 // las que el estudiante pidió). Cada universidad trae cuáles ofrece.
@@ -310,7 +327,7 @@ export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenG
 
   let consulta = supabase
     .from("oferta_programas")
-    .select("universidad_id, municipio, carrera_id, carreras!inner(nombre)")
+    .select("universidad_id, municipio, carrera_id, duracion_semestres, carreras!inner(nombre)")
     .not("universidad_id", "is", null)
     .in("metodologia", METODOLOGIAS_PRESENCIALES)
     .in("carreras.nombre", carreras);
@@ -318,14 +335,16 @@ export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenG
   const { data: oferta, error: errorOferta } = await consulta;
   if (errorOferta) throw new Error(`Error cargando la oferta de carreras: ${errorOferta.message}`);
 
-  const porUniversidad = new Map(); // id -> { carreras: Map(nombre -> carrera_id), municipios: Set }
+  const porUniversidad = new Map(); // id -> { carreras: Map(nombre -> carrera_id), duraciones: Map(carrera_id -> Set), municipios: Set }
   for (const fila of oferta ?? []) {
     if (!porUniversidad.has(fila.universidad_id)) {
-      porUniversidad.set(fila.universidad_id, { carreras: new Map(), municipios: new Set() });
+      porUniversidad.set(fila.universidad_id, { carreras: new Map(), duraciones: new Map(), municipios: new Set() });
     }
     const item = porUniversidad.get(fila.universidad_id);
     item.carreras.set(fila.carreras.nombre, fila.carrera_id);
     item.municipios.add(fila.municipio);
+    if (!item.duraciones.has(fila.carrera_id)) item.duraciones.set(fila.carrera_id, new Set());
+    if (fila.duracion_semestres != null) item.duraciones.get(fila.carrera_id).add(fila.duracion_semestres);
   }
   const ids = [...porUniversidad.keys()];
   if (!ids.length) return vacio;
@@ -355,7 +374,7 @@ export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenG
   const grupos = { dentro: [], encima: [], publicas: [] };
 
   for (const u of universidades ?? []) {
-    const { carreras: ofrecidas, municipios } = porUniversidad.get(u.id);
+    const { carreras: ofrecidas, duraciones, municipios } = porUniversidad.get(u.id);
     const municipio = [...municipios].find((m) => m !== ciudadPreferida) ?? null;
     const base = {
       id: u.id,
@@ -398,7 +417,11 @@ export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenG
     if (costo == null) continue;
 
     // "desde": las carreras que ofrece no cuestan todas lo mismo.
-    const item = { ...base, costo, verificada, desde: valores.size > 1 };
+    const costosPorCarrera = [...ofrecidas]
+      .map(([nombre, id]) => costoDeCarrera(nombre, precioDe.get(`${u.id}|${id}`), duraciones.get(id)))
+      .map((c) => ({ ...c, excede: c.semestre != null && c.semestre > presupuestoMax }))
+      .sort((a, b) => (a.semestre ?? Infinity) - (b.semestre ?? Infinity) || a.nombre.localeCompare(b.nombre, "es"));
+    const item = { ...base, costo, verificada, desde: valores.size > 1, costosPorCarrera };
     if (costo <= presupuestoMax) {
       grupos.dentro.push(item);
     } else if (costo <= limiteEncima) {

@@ -965,3 +965,17 @@ h2 {
 .continuar[hidden] { display: none; }
 .continuar__acciones { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
 .error-guardado { margin: 16px 0 0; color: var(--color-ink-soft); }
+
+/* Costo de la carrera completa, dentro de la tarjeta de cada universidad */
+.costo-carreras { list-style: none; margin: 4px 0 0; padding: 0; }
+.costo-carrera {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-line);
+  font-size: 14px;
+}
+.costo-carrera__total { text-align: right; }
+.costo-carrera__datos, .costo-carrera__excede { grid-column: 1 / -1; font-size: 13px; color: var(--color-ink-soft); }
+.costo-carrera__excede { color: var(--color-error); }

@@ -183,6 +183,10 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
       );
     }
 
+    if (dentro.length || encima.length) {
+      uniHtml += `<p class="nota">Estos precios no incluyen descuentos. Antes de matricularte pregunta si te toca alguno: muchas privadas rebajan una parte si un hermano ya estudia ahí, si tu papá o tu mamá es egresado, o si tu familia está en una caja de compensación con convenio. Hay que pedirlo; no se aplica solo.</p>`;
+    }
+
     if (publicas.length) {
       const califica = publicas.some((u) => u.califica);
       const detalle = califica ? "Gratis para ti con Matrícula Cero" : "Matrícula según los ingresos de tu familia";
@@ -254,6 +258,39 @@ function tarjetaBeca(b) {
     </div>`;
 }
 
+const enMillones = (n) => `$${(n / 1e6).toLocaleString("es-CO", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`;
+const rango = ([a, b], f = String) => (a === b ? f(a) : `${f(a)} a ${f(b)}`);
+
+// Lo que cuesta la carrera completa, carrera por carrera. Sin precio propio o
+// sin duración no se inventa un total: se dice qué falta.
+function costoTotalHtml(u) {
+  const filas = u.costosPorCarrera;
+  if (!filas.some((c) => c.total)) {
+    return `<p class="universidad-card__confirmar">No calculamos el total de la carrera: nos falta su precio exacto o su duración.</p>`;
+  }
+  const items = filas
+    .map((c) => {
+      const datos = c.semestre == null
+        ? "Precio de esta carrera por confirmar"
+        : `${formatoPesos(c.semestre)} por semestre · ${c.semestres ? `${rango(c.semestres)} semestres` : "duración por confirmar"}`;
+      const excede = c.excede ? `<span class="costo-carrera__excede">Pasa tu presupuesto por semestre</span>` : "";
+      return `
+        <li class="costo-carrera">
+          <span class="costo-carrera__nombre">${escapeHtml(c.nombre)}</span>
+          ${c.total ? `<strong class="costo-carrera__total">${rango(c.total, enMillones)} millones</strong>` : ""}
+          <span class="costo-carrera__datos">${datos}${c.verificada === false ? " · cifra por confirmar" : ""}</span>
+          ${excede}
+        </li>`;
+    })
+    .join("");
+  return `
+    <details class="beca__detalle">
+      <summary>Cuánto cuesta la carrera completa</summary>
+      <ul class="costo-carreras">${items}</ul>
+      <p class="universidad-card__confirmar">Solo matrícula, a precios de hoy. Suele subir cada año, y faltan transporte, comida y materiales.</p>
+    </details>`;
+}
+
 function grupoUniversidades(tipo, titulo, lista, detalle, pie = "") {
   const tarjetas = lista
     .map((u) => `
@@ -262,6 +299,7 @@ function grupoUniversidades(tipo, titulo, lista, detalle, pie = "") {
         <p class="universidad-card__meta">${escapeHtml(u.municipio || u.ciudad || "")} · ${escapeHtml(detalle(u))}</p>
         ${u.carreras?.length ? `<p class="universidad-card__carreras">Ofrece: ${escapeHtml(u.carreras.join(", "))}</p>` : ""}
         ${u.verificada ? "" : `<p class="universidad-card__confirmar">Cifra por confirmar en la página de la universidad</p>`}
+        ${u.costosPorCarrera ? costoTotalHtml(u) : ""}
       </div>`)
     .join("");
   return `
