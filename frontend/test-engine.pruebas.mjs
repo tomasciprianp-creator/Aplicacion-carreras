@@ -581,3 +581,15 @@ test("el precio general de la universidad no produce totales, y se marca lo que 
   assert.deepEqual([medicina.nombre, medicina.total[0], medicina.excede], ["Medicina", 240000000, true]);
   assert.deepEqual([cine.nombre, cine.semestre, cine.total], ["Cine", null, null]);
 });
+
+test("al filtrar por carrera, cada universidad se ubica por el precio de esa carrera", async () => {
+  const { universidadesParaCarrera } = await import("./resultado.js");
+  const u = (id, semestre) => ({ id, carreras: ["Medicina"], costosPorCarrera: [{ nombre: "Medicina", semestre }] });
+  const r = universidadesParaCarrera({
+    presupuestoMax: 100, limiteEncima: 120,
+    dentro: [u("lejos", 300), u("caro", 115), u("ok", 90), u("barato", 50), u("nada", null), { id: "otra", carreras: ["Cine"], costosPorCarrera: [{ nombre: "Cine", semestre: 10 }] }],
+    publicas: [{ id: "p", carreras: ["Medicina"] }, { id: "q", carreras: ["Cine"] }],
+  }, "Medicina");
+  const ids = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((x) => x.id)]));
+  assert.deepEqual(ids, { dentro: ["barato", "ok"], encima: ["caro"], fuera: ["lejos"], sinPrecio: ["nada"], publicas: ["p"] });
+});

@@ -438,7 +438,7 @@ export async function clasificarUniversidades({ presupuestoMax, estrato, sisbenG
     ...grupos.publicas.filter((u) => u.califica).map((u) => u.id),
   ];
 
-  return { ...grupos, idsParaIA };
+  return { ...grupos, idsParaIA, presupuestoMax, limiteEncima };
 }
 
 // ---------------------------------------------------------------------------

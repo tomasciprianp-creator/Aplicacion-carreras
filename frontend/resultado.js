@@ -158,53 +158,15 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
     );
   }
 
-  // 4. Universidades en tres grupos.
-  const { dentro = [], encima = [], publicas = [] } = universidades ?? {};
-  let uniHtml = "";
-
-  if (!dentro.length && !encima.length && !publicas.length) {
-    uniHtml = "<p>Todavía no tenemos universidades con precio en tu ciudad que ofrezcan estas carreras. Estamos agregando más; mientras tanto, puedes repetir el test escogiendo una ciudad cercana.</p>";
-  } else {
-    uniHtml += grupoUniversidades(
-      "dentro",
-      "Dentro de tu presupuesto",
-      dentro,
-      (u) => `${u.desde ? "desde " : ""}${formatoPesos(u.costo)} por semestre`,
-      dentro.length ? "" : `<p class="universidad-card__meta">Ninguna universidad privada de la lista cabe en tu presupuesto. Mira los otros grupos.</p>`,
-    );
-
-    if (encima.length) {
-      uniHtml += grupoUniversidades(
-        "encima",
-        "Un poco por encima",
-        encima,
-        (u) => `${u.desde ? "desde " : ""}${formatoPesos(u.costo)} por semestre · ${u.porcentajeEncima}% más de lo que pusiste`,
-        `<p class="nota">Pueden ser alcanzables con un crédito educativo (por ejemplo, ICETEX) o con la financiación de cada universidad. Pregunta antes de descartarlas.</p>`,
-      );
-    }
-
-    if (dentro.length || encima.length) {
-      uniHtml += `<p class="nota">Estos precios no incluyen descuentos. Antes de matricularte pregunta si te toca alguno: muchas privadas rebajan una parte si un hermano ya estudia ahí, si tu papá o tu mamá es egresado, o si tu familia está en una caja de compensación con convenio. Hay que pedirlo; no se aplica solo.</p>`;
-    }
-
-    if (publicas.length) {
-      const califica = publicas.some((u) => u.califica);
-      const detalle = califica ? "Gratis para ti con Matrícula Cero" : "Matrícula según los ingresos de tu familia";
-      const notaPublicas = califica
-        ? `<p class="nota">Con tu estrato o grupo de Sisbén entras a Matrícula Cero: no pagas matrícula. Lo difícil es el cupo, porque el examen de admisión es exigente.</p>`
-        : `<p class="nota">La Matrícula Cero cubre estratos 1 a 3 y Sisbén A a C. Con tus datos no aplica, pero una pública suele costar mucho menos que una privada.</p>`;
-      uniHtml += grupoUniversidades("publica", "Universidades públicas", publicas, () => detalle, notaPublicas);
-    }
-  }
-
-  contenedor.appendChild(
-    bloque({
-      titulo: "Universidades",
-      badge: ["calc", "Sin IA"],
-      sub: "Solo las que ofrecen tus carreras en la ciudad que escogiste, filtradas con tu presupuesto. El precio es el de la carrera más barata de las que ofrece.",
-      html: uniHtml,
-    }),
-  );
+  // 4. Universidades: filtro por carrera y tres grupos.
+  const bloqueUni = bloque({
+    titulo: "Universidades",
+    badge: ["calc", "Sin IA"],
+    sub: "Solo las que ofrecen tus carreras en la ciudad que escogiste, de la más barata a la más cara. Toca una para ver el detalle.",
+    html: "",
+  });
+  dibujarUniversidades(bloqueUni, universidades ?? {});
+  contenedor.appendChild(bloqueUni);
 
   // 5. Becas y créditos para llegar a las que no caben en el presupuesto.
   const generales = becas?.generales ?? [];
@@ -261,52 +223,160 @@ function tarjetaBeca(b) {
 const enMillones = (n) => `$${(n / 1e6).toLocaleString("es-CO", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`;
 const rango = ([a, b], f = String) => (a === b ? f(a) : `${f(a)} a ${f(b)}`);
 
-// Lo que cuesta la carrera completa, carrera por carrera. Sin precio propio o
-// sin duración no se inventa un total: se dice qué falta.
-function costoTotalHtml(u) {
-  const filas = u.costosPorCarrera;
-  if (!filas.some((c) => c.total)) {
-    return `<p class="universidad-card__confirmar">No calculamos el total de la carrera: nos falta su precio exacto o su duración.</p>`;
+const VISIBLES = 4; // tarjetas por grupo antes de "Ver más"
+
+// Las mismas universidades, vistas desde UNA carrera: solo las que la ofrecen,
+// ubicadas y ordenadas por el precio de esa carrera, no por el de la más barata.
+export function universidadesParaCarrera({ dentro = [], encima = [], publicas = [], presupuestoMax, limiteEncima }, carrera) {
+  const r = { dentro: [], encima: [], fuera: [], sinPrecio: [], publicas: [] };
+  for (const u of [...dentro, ...encima]) {
+    const c = u.costosPorCarrera.find((x) => x.nombre === carrera);
+    if (!c) continue;
+    const item = { ...u, carrera: c };
+    if (c.semestre == null) r.sinPrecio.push(item);
+    else if (c.semestre <= presupuestoMax) r.dentro.push(item);
+    else if (c.semestre <= limiteEncima) r.encima.push(item);
+    else r.fuera.push(item);
   }
-  const items = filas
-    .map((c) => {
-      const datos = c.semestre == null
-        ? "Precio de esta carrera por confirmar"
-        : `${formatoPesos(c.semestre)} por semestre · ${c.semestres ? `${rango(c.semestres)} semestres` : "duración por confirmar"}`;
-      const excede = c.excede ? `<span class="costo-carrera__excede">Pasa tu presupuesto por semestre</span>` : "";
-      return `
-        <li class="costo-carrera">
-          <span class="costo-carrera__nombre">${escapeHtml(c.nombre)}</span>
-          ${c.total ? `<strong class="costo-carrera__total">${rango(c.total, enMillones)} millones</strong>` : ""}
-          <span class="costo-carrera__datos">${datos}${c.verificada === false ? " · cifra por confirmar" : ""}</span>
-          ${excede}
-        </li>`;
-    })
-    .join("");
-  return `
-    <details class="beca__detalle">
-      <summary>Cuánto cuesta la carrera completa</summary>
-      <ul class="costo-carreras">${items}</ul>
-      <p class="universidad-card__confirmar">Solo matrícula, a precios de hoy. Suele subir cada año, y faltan transporte, comida y materiales.</p>
-    </details>`;
+  for (const g of [r.dentro, r.encima, r.fuera]) g.sort((a, b) => a.carrera.semestre - b.carrera.semestre);
+  r.publicas = publicas.filter((u) => u.carreras.includes(carrera));
+  return r;
 }
 
-function grupoUniversidades(tipo, titulo, lista, detalle, pie = "") {
-  const tarjetas = lista
-    .map((u) => `
-      <div class="universidad-card">
-        <p class="universidad-card__nombre">${escapeHtml(u.nombre)}</p>
-        <p class="universidad-card__meta">${escapeHtml(u.municipio || u.ciudad || "")} · ${escapeHtml(detalle(u))}</p>
-        ${u.carreras?.length ? `<p class="universidad-card__carreras">Ofrece: ${escapeHtml(u.carreras.join(", "))}</p>` : ""}
-        ${u.verificada ? "" : `<p class="universidad-card__confirmar">Cifra por confirmar en la página de la universidad</p>`}
-        ${u.costosPorCarrera ? costoTotalHtml(u) : ""}
-      </div>`)
-    .join("");
+function dibujarUniversidades(el, universidades) {
+  const { dentro = [], encima = [], publicas = [] } = universidades;
+  const todas = [...dentro, ...encima, ...publicas];
+  const cuerpo = document.createElement("div");
+  if (!todas.length) {
+    cuerpo.innerHTML = "<p>Todavía no tenemos universidades con precio en tu ciudad que ofrezcan estas carreras. Estamos agregando más; mientras tanto, puedes repetir el test escogiendo una ciudad cercana.</p>";
+    el.appendChild(cuerpo);
+    return;
+  }
+
+  const carreras = [...new Set(todas.flatMap((u) => u.carreras))].sort((a, b) => a.localeCompare(b, "es"));
+  if (carreras.length > 1) {
+    const filtro = document.createElement("div");
+    filtro.className = "field uni-filtro";
+    filtro.innerHTML = `
+      <label for="uni-carrera">¿Qué carrera quieres comparar?</label>
+      <select id="uni-carrera">
+        <option value="">Todas mis carreras</option>
+        ${carreras.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("")}
+      </select>`;
+    filtro.querySelector("select").addEventListener("change", (ev) => {
+      cuerpo.innerHTML = gruposHtml(universidades, ev.target.value);
+    });
+    el.appendChild(filtro);
+  }
+  cuerpo.innerHTML = gruposHtml(universidades, "");
+  el.appendChild(cuerpo);
+}
+
+function gruposHtml(universidades, carrera) {
+  const g = carrera
+    ? universidadesParaCarrera(universidades, carrera)
+    : { dentro: [], encima: [], publicas: [], ...universidades, fuera: [], sinPrecio: [] };
+  const hayPrivadas = g.dentro.length + g.encima.length + g.fuera.length + g.sinPrecio.length > 0;
+  let html = "";
+
+  if (g.dentro.length || !carrera || hayPrivadas) {
+    html += grupoUniversidades("dentro", "Dentro de tu presupuesto", g.dentro,
+      g.dentro.length ? "" : `<p class="universidad-card__meta">Ninguna universidad privada de la lista cabe en tu presupuesto${carrera ? " con esta carrera" : ""}. Mira los otros grupos.</p>`);
+  }
+  if (g.encima.length) {
+    html += grupoUniversidades("encima", "Un poco por encima", g.encima,
+      `<p class="nota">Pueden ser alcanzables con un crédito educativo (por ejemplo, ICETEX) o con la financiación de cada universidad. Pregunta antes de descartarlas.</p>`);
+  }
+  if (g.sinPrecio.length) html += grupoUniversidades("sinprecio", "Precio de esta carrera por confirmar", g.sinPrecio);
+  if (g.fuera.length) html += grupoUniversidades("fuera", "Se salen de tu presupuesto", g.fuera);
+
+  if (g.publicas.length) {
+    const nota = g.publicas.some((u) => u.califica)
+      ? `<p class="nota">Con tu estrato o grupo de Sisbén entras a Matrícula Cero: no pagas matrícula. Lo difícil es el cupo, porque el examen de admisión es exigente.</p>`
+      : `<p class="nota">La Matrícula Cero cubre estratos 1 a 3 y Sisbén A a C. Con tus datos no aplica, pero una pública suele costar mucho menos que una privada.</p>`;
+    html += grupoUniversidades("publica", "Universidades públicas", g.publicas, nota);
+  }
+  if (hayPrivadas) {
+    html += `
+      <details class="nota uni-notas">
+        <summary>Qué incluyen los precios y cómo pedir descuentos</summary>
+        <p>Es solo la matrícula, a precios de hoy. Suele subir cada año, y faltan transporte, comida y materiales.</p>
+        <p>Los descuentos no están incluidos. Antes de matricularte pregunta si te toca alguno: muchas privadas rebajan una parte si un hermano ya estudia ahí, si tu papá o tu mamá es egresado, o si tu familia está en una caja de compensación con convenio. Hay que pedirlo; no se aplica solo.</p>
+      </details>`;
+  }
+  return html;
+}
+
+function grupoUniversidades(tipo, titulo, lista, pie = "") {
+  const tarjetas = lista.map(tarjetaUniversidad);
+  // Si solo sobra una, se muestra: esconderla no ahorra espacio.
+  const corte = tarjetas.length > VISIBLES + 1 ? VISIBLES : tarjetas.length;
+  const resto = tarjetas.slice(corte);
   return `
     <div class="uni-grupo">
       <p class="uni-grupo__titulo"><span class="dot dot--${tipo}"></span>${escapeHtml(titulo)} <span class="count">${lista.length}</span></p>
-      ${tarjetas}${pie}
+      ${tarjetas.slice(0, corte).join("")}
+      ${resto.length ? `<details class="uni-mas"><summary>Ver ${resto.length} más</summary>${resto.join("")}</details>` : ""}
+      ${pie}
     </div>`;
+}
+
+// Cerrada: nombre, lugar y precio. Abierta: el detalle de cada carrera.
+function tarjetaUniversidad(u) {
+  const c = u.carrera;
+  let precio, unidad = "por semestre";
+  if (!u.costosPorCarrera) {
+    precio = u.califica ? "Gratis" : "Según ingresos";
+    unidad = u.califica ? "con Matrícula Cero" : "de tu familia";
+  } else if (c) {
+    precio = c.semestre == null ? "Por confirmar" : formatoPesos(c.semestre);
+    if (c.semestre == null) unidad = "";
+  } else {
+    precio = `${u.desde ? "desde " : ""}${formatoPesos(u.costo)}`;
+  }
+  const n = u.carreras.length;
+  const lugar = u.municipio || u.ciudad || "";
+  const meta = c
+    ? [lugar, c.semestres && `${rango(c.semestres)} semestres`, c.total && `${rango(c.total, enMillones)} millones en total`]
+    : [lugar, `${n} ${n === 1 ? "carrera tuya" : "de tus carreras"}`, u.porcentajeEncima && `${u.porcentajeEncima}% sobre tu presupuesto`];
+  const porConfirmar = c ? c.verificada === false : !u.verificada;
+  const detalle = u.costosPorCarrera
+    ? `<ul class="costo-carreras">${u.costosPorCarrera.map(filaCarrera).join("")}</ul>`
+    : `<p class="universidad-card__carreras">Ofrece: ${escapeHtml(u.carreras.join(", "))}</p>`;
+  return `
+    <details class="universidad-card">
+      <summary>
+        <span class="universidad-card__nombre">${escapeHtml(u.nombre)}</span>
+        <span class="universidad-card__precio"><strong>${escapeHtml(precio)}</strong>${unidad ? `<small>${unidad}</small>` : ""}</span>
+        <span class="universidad-card__meta">${escapeHtml(meta.filter(Boolean).join(" · "))}</span>
+      </summary>
+      ${porConfirmar ? `<p class="universidad-card__confirmar">Precio por confirmar en la página de la universidad</p>` : ""}
+      ${detalle}
+    </details>`;
+}
+
+// Sin precio propio o sin duración no se inventa un total: se dice qué falta.
+function filaCarrera(c) {
+  const datos = c.semestre == null
+    ? "Precio de esta carrera por confirmar"
+    : `${formatoPesos(c.semestre)} por semestre · ${c.semestres ? `${rango(c.semestres)} semestres` : "duración por confirmar"}`;
+  return `
+    <li class="costo-carrera">
+      <span class="costo-carrera__nombre">${escapeHtml(c.nombre)}</span>
+      ${c.total ? `<strong class="costo-carrera__total">${rango(c.total, enMillones)} millones</strong>` : ""}
+      <span class="costo-carrera__datos">${datos}${c.verificada === false ? " · cifra por confirmar" : ""}</span>
+      ${c.excede ? `<span class="costo-carrera__excede">Pasa tu presupuesto por semestre</span>` : ""}
+    </li>`;
+}
+
+// Al imprimir o guardar en PDF se abre todo, y después queda como estaba.
+if (typeof window !== "undefined") {
+  let abiertas = [];
+  window.addEventListener("beforeprint", () => {
+    abiertas = [...document.querySelectorAll("#resultado-contenido details:not([open])")];
+    abiertas.forEach((d) => { d.open = true; });
+  });
+  window.addEventListener("afterprint", () => abiertas.forEach((d) => { d.open = false; }));
 }
 
 function bloque({ titulo, badge, sub, html, extraClase = "" }) {
