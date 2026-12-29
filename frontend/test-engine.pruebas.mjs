@@ -33,7 +33,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { supabase, calcularPerfilDimensiones, obtenerAreasCandidatas, costoDeCarrera, clasificarUniversidades } from "./test-engine.js";
+import { supabase, calcularPerfilDimensiones, obtenerAreasCandidatas, costoDeCarrera, clasificarUniversidades, areasPorTalento, AREA_DEPORTE, AREA_ARTES } from "./test-engine.js";
 
 // ===========================================================================
 // 1. calcularPerfilDimensiones
@@ -592,4 +592,26 @@ test("al filtrar por carrera, cada universidad se ubica por el precio de esa car
   }, "Medicina");
   const ids = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((x) => x.id)]));
   assert.deepEqual(ids, { dentro: ["barato", "ok"], encima: ["caro"], fuera: ["lejos"], sinPrecio: ["nada"], publicas: ["p"] });
+});
+
+// ===========================================================================
+// Talento: qué áreas agrega
+// ===========================================================================
+
+test("areasPorTalento: solo cuenta si lo practica en serio", () => {
+  assert.deepEqual(areasPorTalento(null), []);
+  assert.deepEqual(areasPorTalento({ tipo: "no" }), []);
+  assert.deepEqual(areasPorTalento({ tipo: "deporte" }), []);
+  assert.deepEqual(areasPorTalento({ tipo: "deporte", tiempo: "1a3", nivel: "gusto" }), []);
+  assert.deepEqual(areasPorTalento({ tipo: "deporte", tiempo: "menos1", nivel: "compite" }), [AREA_DEPORTE]);
+  assert.deepEqual(areasPorTalento({ tipo: "arte", tiempo: "mas3", nivel: "gusto" }), [AREA_ARTES]);
+  assert.deepEqual(areasPorTalento({ tipo: "ambos", nivel: "academia" }), [AREA_DEPORTE, AREA_ARTES]);
+});
+
+test("el talento agrega el área sin tocar las del perfil, y nunca una descartada", () => {
+  const r = ajustarAreasConPreferencias(["Derecho", "Economía"], { areasInteres: ["Economía"], areasTalento: [AREA_DEPORTE] });
+  assert.deepEqual(r.areas, ["Economía", "Derecho"]);
+  assert.deepEqual(r.pedidas.map((p) => [p.area, p.porTalento]), [["Economía", undefined], [AREA_DEPORTE, true]]);
+  const d = ajustarAreasConPreferencias(["Derecho"], { areasDescartadas: [AREA_DEPORTE], areasTalento: [AREA_DEPORTE] });
+  assert.deepEqual(d.pedidas, []);
 });

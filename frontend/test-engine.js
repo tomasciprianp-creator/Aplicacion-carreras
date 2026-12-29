@@ -213,7 +213,25 @@ export async function obtenerAreasCandidatas(perfilDimensiones) {
 //                   enPerfil dice si también salen de sus respuestas.
 // ---------------------------------------------------------------------------
 
-export function ajustarAreasConPreferencias(areasDelPerfil, { areasInteres = [], areasDescartadas = [] } = {}) {
+// Ninguna de las 6 dimensiones mide lo deportivo, así que esta área nunca sale
+// del perfil: solo si el estudiante la marca o por su talento.
+export const AREA_DEPORTE = "Deporte y Actividad Física";
+export const AREA_ARTES = "Artes y Música";
+
+// Áreas que agrega lo que el estudiante practica. "En serio" es entrenar o
+// estudiar en un equipo o academia, competir o presentarse, o llevar más de 3
+// años. Un pasatiempo reciente no agrega nada.
+export function areasPorTalento(talento) {
+  if (!talento || !["deporte", "arte", "ambos"].includes(talento.tipo)) return [];
+  const enSerio = ["academia", "compite"].includes(talento.nivel) || talento.tiempo === "mas3";
+  if (!enSerio) return [];
+  return [
+    ...(talento.tipo !== "arte" ? [AREA_DEPORTE] : []),
+    ...(talento.tipo !== "deporte" ? [AREA_ARTES] : []),
+  ];
+}
+
+export function ajustarAreasConPreferencias(areasDelPerfil, { areasInteres = [], areasDescartadas = [], areasTalento = [] } = {}) {
   const descartadas = new Set(areasDescartadas);
   const interes = areasInteres.filter((a) => !descartadas.has(a));
 
@@ -223,7 +241,14 @@ export function ajustarAreasConPreferencias(areasDelPerfil, { areasInteres = [],
   const despues = permitidas.filter((a) => !interes.includes(a));
   const areas = [...primero, ...despues].slice(0, MAX_AREAS_CANDIDATAS);
 
-  const pedidas = interes.map((area) => ({ area, enPerfil: areas.includes(area) }));
+  // Lo que marcó va primero; el talento agrega lo que falte.
+  const porTalento = areasTalento.filter((a) => !descartadas.has(a) && !interes.includes(a));
+  const pedidas = [...interes, ...porTalento].map((area) => ({
+    area,
+    enPerfil: areas.includes(area),
+    ...(areasTalento.includes(area) && { porTalento: true }),
+    ...(area === AREA_DEPORTE && { sinMedir: true }),
+  }));
   return { areas, quitadas, pedidas };
 }
 
@@ -500,7 +525,7 @@ export async function obtenerBecas({ ciudadPreferida, idsDentro = [] }) {
 // mismo id significa que el intento anterior sí alcanzó a guardar: no es error.
 const YA_EXISTE = "23505";
 
-export async function crearSesion({ sesionId, presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres = [], areasDescartadas = [] }) {
+export async function crearSesion({ sesionId, presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres = [], areasDescartadas = [], talento = null }) {
   // El id se genera en el cliente porque RLS no permite a anon leer
   // sesiones_test: un insert(...).select() fallaría al intentar devolver la fila.
   const id = sesionId ?? crypto.randomUUID();
@@ -513,7 +538,15 @@ export async function crearSesion({ sesionId, presupuestoMax, estrato, sisbenGru
     areas_interes: areasInteres,
     areas_descartadas: areasDescartadas,
   };
+  if (talento) fila.talento = { ...talento, areas: areasPorTalento(talento) };
   let { error } = await supabase.from("sesiones_test").insert(fila);
+
+  // Lo mismo si falta la columna de la migración 0012.
+  if (error && fila.talento && /talento/.test(error.message)) {
+    console.warn("Sin columna talento (falta 0012); se guarda sin ella.");
+    delete fila.talento;
+    ({ error } = await supabase.from("sesiones_test").insert(fila));
+  }
 
   // Si la base todavía no tiene las columnas de la migración 0006, se guarda
   // la sesión sin ellas en vez de romper el test.
@@ -609,11 +642,11 @@ export async function completarTest({
   sesionId: sesionIdPrevio, // el mismo al reintentar, para no duplicar el envío
   presupuestoMax, estrato, sisbenGrupo, ciudadPreferida,
   respuestasLikert, preguntasLikert, respuestasAbiertas,
-  areasInteres = [], areasDescartadas = [],
+  areasInteres = [], areasDescartadas = [], talento = null,
   email,
 }) {
   const sesionId = await crearSesion({
-    sesionId: sesionIdPrevio, presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres, areasDescartadas,
+    sesionId: sesionIdPrevio, presupuestoMax, estrato, sisbenGrupo, ciudadPreferida, areasInteres, areasDescartadas, talento,
   });
 
   await Promise.all([
@@ -628,6 +661,7 @@ export async function completarTest({
   const preferencias = ajustarAreasConPreferencias(await obtenerAreasCandidatas(perfil_dimensiones), {
     areasInteres,
     areasDescartadas,
+    areasTalento: areasPorTalento(talento),
   });
   const areasCandidatas = preferencias.areas;
   const [carrerasPorArea, carrerasPedidas] = await Promise.all([

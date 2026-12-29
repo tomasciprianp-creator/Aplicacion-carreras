@@ -57,25 +57,28 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
   // 0c. Las carreras que el estudiante pidió, de primeras.
   if (pedidas.length) {
     const pedidasHtml = pedidas
-      .map(({ area, enPerfil, carreras }) => `
+      .map(({ area, enPerfil, porTalento, sinMedir, carreras }) => `
         <div class="area-carreras">
           <div class="pedida__head">
             <span class="chip">${escapeHtml(area)}</span>
-            <span class="pedida__ajuste pedida__ajuste--${enPerfil ? "si" : "no"}">${enPerfil ? "Va con tu perfil" : "Tu perfil apunta a otras áreas"}</span>
+            <span class="pedida__ajuste pedida__ajuste--${enPerfil ? "si" : "no"}">${enPerfil ? "Va con tu perfil" : porTalento ? "Por lo que practicas" : sinMedir ? "El test no mide lo deportivo" : "Tu perfil apunta a otras áreas"}</span>
           </div>
           ${carreras.length ? `<div class="carreras-tags">${carreras.map((c) => `<span>${escapeHtml(c)}</span>`).join("")}</div>` : ""}
         </div>`)
       .join("");
-    const algunaFuera = pedidas.some((p) => !p.enPerfil);
+    const algunaFuera = pedidas.some((p) => !p.enPerfil && !p.porTalento && !p.sinMedir);
+    const notaTalento = pedidas.some((p) => p.porTalento)
+      ? `<p class="nota">Vivir de un deporte o de un arte es difícil y no depende solo del talento. Estas carreras también llevan a enseñar, entrenar, producir o administrar.</p>`
+      : "";
     const notaFuera = algunaFuera
       ? `<p class="nota">Que una carrera no salga de tus respuestas no significa que no puedas estudiarla. Solo quiere decir que lo que contestaste se parece más a otras áreas. Si te llama la atención, averigua el plan de estudios y habla con alguien que la esté estudiando.</p>`
       : "";
     contenedor.appendChild(
       bloque({
-        titulo: pedidas.length === 1 ? "La carrera que tienes en mente" : "Las carreras que tienes en mente",
+        titulo: pedidas.every((p) => p.porTalento) ? "Carreras por lo que practicas" : pedidas.length === 1 ? "La carrera que tienes en mente" : "Las carreras que tienes en mente",
         badge: ["calc", "Sin IA"],
-        sub: "Las marcaste al final del test. Aquí ves si van con lo que respondiste.",
-        html: pedidasHtml + notaFuera,
+        sub: "Salen de lo que marcaste y de lo que practicas. Aquí ves si van con tu perfil.",
+        html: pedidasHtml + notaTalento + notaFuera,
       }),
     );
   }
@@ -135,7 +138,7 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
       bloque({
         titulo: "Áreas y carreras para ti",
         badge: ["calc", "Sin IA"],
-        sub: "Salen de cruzar tus dimensiones más fuertes con nuestra lista de 55 carreras.",
+        sub: "Salen de cruzar tus dimensiones más fuertes con nuestra lista de 76 carreras.",
         html: `<p>Todas las áreas que salían de tus respuestas las marcaste como que no te interesan. Prueba hacer el test otra vez respondiendo con más contraste.</p>${notaQuitadas}`,
       }),
     );
@@ -152,7 +155,7 @@ export function renderResultado(contenedor, { perfil, resultado, carrerasPorArea
       bloque({
         titulo: "Áreas y carreras para ti",
         badge: ["calc", "Sin IA"],
-        sub: "Salen de cruzar tus dimensiones más fuertes con nuestra lista de 55 carreras.",
+        sub: "Salen de cruzar tus dimensiones más fuertes con nuestra lista de 76 carreras.",
         html: areasHtml + notaQuitadas,
       }),
     );

@@ -142,11 +142,15 @@ async function obtenerUniversidadesPorIds(
   // Ciudad y áreas que pidió el estudiante: de la sesión guardada.
   const { data: sesion } = await supabase
     .from("sesiones_test")
-    .select("ciudad_preferida, areas_interes")
+    .select("ciudad_preferida, areas_interes, talento")
     .eq("id", sesionId)
     .maybeSingle();
   const ciudad = (sesion?.ciudad_preferida as string | null) ?? "Bogotá";
-  const areas = [...new Set([...areasCandidatas, ...((sesion?.areas_interes as string[] | null) ?? [])])];
+  const areas = [...new Set([
+    ...areasCandidatas,
+    ...((sesion?.areas_interes as string[] | null) ?? []),
+    ...((sesion?.talento as { areas?: string[] } | null)?.areas ?? []),
+  ])];
 
   const [ofertaRes, preciosRes] = await Promise.all([
     supabase

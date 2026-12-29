@@ -45,6 +45,7 @@ const estado = {
   areas: [],                     // [{ nombre, carreras: [nombres] }], para escoger
   areasInteres: new Set(),       // las que el estudiante ya tiene en mente
   areasDescartadas: new Set(),   // las que definitivamente no quiere
+  talento: null,                 // { tipo, cual, tiempo, nivel } o null si no contestó
   pantalla: "likert",            // "likert" o "abiertas": dónde retomar
   sesionId: null,                // id del envío; se reutiliza al reintentar
 };
@@ -193,6 +194,7 @@ async function continuarTest() {
     estado.respuestasAbiertas = new Map(avance.respuestasAbiertas.filter(([id]) => abiertas.has(id)));
     estado.areasInteres = new Set((avance.areasInteres ?? []).filter((a) => areas.has(a)));
     estado.areasDescartadas = new Set((avance.areasDescartadas ?? []).filter((a) => areas.has(a)));
+    estado.talento = avance.talento ?? null;
     estado.sesionId = avance.sesionId ?? null;
 
     const incompleto = estado.capitulos.findIndex((c) => c.preguntas.some((p) => !estado.respuestasLikert.has(p.id)));
@@ -386,7 +388,68 @@ function renderPreguntasAbiertas() {
     contenedor.appendChild(wrapper);
   }
 
+  renderTalento();
   renderSelectorAreas();
+}
+
+// ---------------------------------------------------------------------
+// Talento — lo que practica en serio. Es opcional y las preguntas de detalle
+// solo aparecen si contesta que sí.
+// ---------------------------------------------------------------------
+
+const PREGUNTAS_TALENTO = [
+  { clave: "tipo", titulo: "¿Practicas algún deporte o arte?", opciones: [
+    ["no", "No"], ["deporte", "Un deporte"], ["arte", "Música, danza, teatro u otro arte"], ["ambos", "Las dos cosas"]] },
+  { clave: "tiempo", titulo: "¿Hace cuánto?", opciones: [
+    ["menos1", "Menos de 1 año"], ["1a3", "Entre 1 y 3 años"], ["mas3", "Más de 3 años"]] },
+  { clave: "nivel", titulo: "¿A qué nivel?", opciones: [
+    ["gusto", "Por gusto, a mi ritmo"], ["academia", "En un equipo, escuela o academia"], ["compite", "Compito o me presento en público"]] },
+];
+
+function renderTalento() {
+  const contenedor = document.getElementById("talento");
+  contenedor.innerHTML = "";
+  const practica = estado.talento && estado.talento.tipo !== "no";
+
+  for (const { clave, titulo, opciones } of PREGUNTAS_TALENTO) {
+    if (clave !== "tipo" && !practica) break;
+    const grupo = document.createElement("fieldset");
+    grupo.className = "areas-grupo areas-grupo--interes";
+    grupo.innerHTML = `<legend>${titulo}</legend><p class="areas-grupo__ayuda">${
+      clave === "tipo" ? "Opcional. Si lo haces en serio, agregamos esas carreras a tu resultado." : ""}</p>`;
+    const lista = document.createElement("div");
+    lista.className = "areas-opciones";
+    for (const [valor, texto] of opciones) {
+      const opcion = document.createElement("label");
+      opcion.className = "area-opcion";
+      opcion.innerHTML = `<input type="radio" name="talento-${clave}" value="${valor}"><span class="area-opcion__texto"><strong>${texto}</strong></span>`;
+      const input = opcion.querySelector("input");
+      input.checked = estado.talento?.[clave] === valor;
+      input.addEventListener("change", () => {
+        estado.talento = clave === "tipo" && valor === "no" ? { tipo: "no" } : { ...estado.talento, [clave]: valor };
+        registrarCambio();
+        if (clave !== "tipo") return;
+        renderTalento();
+        contenedor.querySelector(`input[value="${valor}"]`)?.focus({ preventScroll: true });
+      });
+      lista.appendChild(opcion);
+    }
+    grupo.appendChild(lista);
+    contenedor.appendChild(grupo);
+
+    if (clave === "tipo" && practica) {
+      const cual = document.createElement("div");
+      cual.className = "abierta-item";
+      cual.innerHTML = `<label for="talento-cual">¿Cuál?</label><input type="text" id="talento-cual" maxlength="80" placeholder="Por ejemplo: fútbol, guitarra">`;
+      const campo = cual.querySelector("input");
+      campo.value = estado.talento.cual ?? "";
+      campo.addEventListener("input", () => {
+        estado.talento.cual = campo.value;
+        registrarCambio();
+      });
+      contenedor.appendChild(cual);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -522,6 +585,7 @@ async function enviarTest() {
       respuestasAbiertas,
       areasInteres: [...estado.areasInteres],
       areasDescartadas: [...estado.areasDescartadas],
+      talento: estado.talento,
       email: estado.presupuesto.email,
     });
 
@@ -547,6 +611,7 @@ function limpiarRespuestas() {
   estado.respuestasAbiertas.clear();
   estado.areasInteres.clear();
   estado.areasDescartadas.clear();
+  estado.talento = null;
   estado.sesionId = null;
   borrarAvance();
 }

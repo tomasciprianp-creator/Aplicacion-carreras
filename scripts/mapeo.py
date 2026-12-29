@@ -57,6 +57,38 @@ REGLAS = {
  "Microbiología": (r"MICROBIOLOG", None),
  "Ingeniería Ambiental": (r"INGENIER.* AMBIENTAL", None),
 }
+# Carreras de la migración 0012. Las licenciaturas quedan fuera (son para ser
+# profesor), menos Educación Física, que es una carrera propia del test.
+REGLAS_NUEVAS = {
+ "Música": (r"^MAESTR.*(MUSIC|CANTO|BANDA|PIANO)|^M.?SICO|^PROFESIONAL.*MUSIC", r"LICENCIAD|TEATRO"),
+ "Artes Plásticas y Visuales": (r"ARTES? (PLASTICA|VISUAL)|^MAESTRO EN ARTE$", r"LICENCIAD"),
+ "Teatro": (r"ARTE DRAMATICO|ARTES ESCENICAS|ARTES DE LA ESCENA|TEATRO", r"LICENCIAD"),
+ "Danza": (r"DANZA", r"LICENCIAD"),
+ "Ciencias del Deporte": (r"DEPORTE|CULTURA FISICA|ACTIVIDAD FISICA", r"LICENCIAD|ENTRENAMIENTO|ADMINISTRA|GESTION|MILITAR"),
+ "Entrenamiento Deportivo": (r"ENTRENAMIENTO DEPORTIVO", None),
+ "Administración Deportiva": (r"ADMINISTRA.* DEPORTIV|GESTION DEPORTIVA", None),
+ "Licenciatura en Educación Física": (r"LICENCIAD.* EDUCACION FISICA", None),
+ "Ingeniería Mecánica": (r"INGENIER.* MECANIC[OA]", None),
+ "Ingeniería Eléctrica": (r"INGENIER.* (ELECTRICISTA|ELECTRIC[OA])", None),
+ "Ingeniería Química": (r"INGENIER.* QUIMIC[OA]", None),
+ "Ingeniería de Alimentos": (r"INGENIER.* DE ALIMENTOS", None),
+ "Medicina Veterinaria": (r"MEDIC[OA] VETERINARI", None),
+ "Zootecnia": (r"^ZOOTECNISTA", None),
+ "Agronomía": (r"^AGRONOMO|INGENIER.* AGRONOM", None),
+ "Historia": (r"^HISTORIADOR|PROFESIONAL EN HISTORIA", r"DEL ARTE|GESTION POLITICA"),
+ "Filosofía": (r"^FILOSOF|PROFESIONAL EN FILOSOFIA", None),
+ "Literatura": (r"ESTUDIOS LITERARIOS|LITERATURA|^LITERATO|CREACION LITERARIA", r"LICENCIAD"),
+ "Antropología": (r"^ANTROPOLOG", None),
+ "Sociología": (r"^SOCIOLOG|PROFESIONAL EN SOCIOLOGIA", None),
+ "Lenguas Modernas": (r"LENGUAS? (MODERNA|EXTRANJERA|INGLESA|Y CULTURA)|^TRADUCTOR|^FILOLOG", r"LICENCIA"),
+ "Fonoaudiología": (r"FONOAUDI", None),
+ "Terapia Ocupacional": (r"TERAP.* OCUPACIONAL", None),
+ "Optometría": (r"OPTOMET", None),
+ "Química Farmacéutica": (r"QUIMIC[OA] FARMACEUTIC", None),
+}
+def carreras_nuevas_de(titulo):
+    t=norm(titulo)
+    return [c for c,(inc,exc) in REGLAS_NUEVAS.items() if re.search(inc,t) and not (exc and re.search(exc,t))]
 def carreras_de(titulo):
     t=norm(titulo); out=[]
     for c,(inc,exc) in REGLAS.items():

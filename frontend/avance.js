@@ -24,6 +24,7 @@ export function guardarAvance(estado) {
       respuestasAbiertas: [...estado.respuestasAbiertas],
       areasInteres: [...estado.areasInteres],
       areasDescartadas: [...estado.areasDescartadas],
+      talento: estado.talento,
       sesionId: estado.sesionId,
     }));
   } catch (error) {
